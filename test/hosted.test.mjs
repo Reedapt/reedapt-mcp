@@ -1,4 +1,4 @@
-// Calls the online connector the way Claude and ChatGPT do, against a fake Auth and a fake Reedapt API.
+// Calls the online connector the way an AI tool does, against a fake Auth and a fake Reedapt API.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, beforeEach, test } from "node:test";
@@ -117,8 +117,13 @@ test("a connection is checked once a minute, and Auth being down is not a sign-o
 });
 
 test("other websites are refused", async () => {
-  assert.equal((await post({ authorization: `Bearer ${GOOD}`, origin: "https://evil.example" })).status, 403);
-  assert.equal((await post({ authorization: `Bearer ${GOOD}`, origin: "https://claude.ai" })).status, 200);
+  const from = async (origin) => (await post({ authorization: `Bearer ${GOOD}`, origin })).status;
+  for (const origin of ["https://claude.ai", "https://gemini.google.com", "https://www.perplexity.ai", "https://console.x.ai"]) {
+    assert.equal(await from(origin), 200, origin);
+  }
+  for (const origin of ["https://evil.example", "https://claude.ai.evil.example", "https://notclaude.ai", "https://sites.google.com", "http://claude.ai", "null"]) {
+    assert.equal(await from(origin), 403, origin);
+  }
 });
 
 test("other paths, and OpenAI's check of the domain", async () => {

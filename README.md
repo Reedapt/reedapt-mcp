@@ -1,6 +1,6 @@
 # Reedapt MCP server
 
-Dub video and audio into other languages from any AI tool that speaks the [Model Context Protocol](https://modelcontextprotocol.io): Claude Code, Claude Desktop, Cursor and others. Each speaker keeps their own voice, and the background sound is kept.
+Dub video and audio into other languages from any AI tool that speaks the [Model Context Protocol](https://modelcontextprotocol.io): Claude Code, Claude Desktop, Grok Build (formerly Cursor) and others. Each speaker keeps their own voice, and the background sound is kept.
 
 ## Set up
 
@@ -12,7 +12,7 @@ Make an API key under **Developers** in [Reedapt](https://dub.reedapt.com/develo
 claude mcp add reedapt --env REEDAPT_API_KEY=rk_test_... -- npx -y reedapt-mcp
 ```
 
-**Claude Desktop, Cursor and other clients** (the `mcpServers` section of the client's config file):
+**Claude Desktop, Grok Build and other clients** (the `mcpServers` section of the client's config file):
 
 ```json
 {
