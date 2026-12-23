@@ -1,0 +1,50 @@
+// Runs the online connector on AWS Lambda behind the load balancer.
+import { makeHandler } from "./hosted.js";
+
+interface LoadBalancerEvent {
+  httpMethod: string;
+  path: string;
+  queryStringParameters?: Record<string, string>;
+  headers?: Record<string, string>;
+  body?: string | null;
+  isBase64Encoded?: boolean;
+}
+
+const env = (name: string, fallback: string) => process.env[name] || fallback;
+
+const resource = env("CONNECTOR_RESOURCE", "https://mcp.reedapt.com/mcp");
+const issuer = env("CONNECTOR_ISSUER", "https://auth.reedapt.com");
+const handle = makeHandler({
+  resource,
+  issuer,
+  connectionUrl: env("CONNECTOR_CONNECTION_URL", "https://auth.reedapt.com/api/v1/oauth/connection"),
+  apiUrl: env("CONNECTOR_API_URL", "https://api.reedapt.com/v1"),
+  openaiChallenge: process.env.OPENAI_APPS_CHALLENGE,
+});
+
+export async function handler(event: LoadBalancerEvent) {
+  try {
+    const hasBody = event.httpMethod !== "GET" && event.httpMethod !== "HEAD";
+    const response = await handle(
+      new Request(new URL(event.path, new URL(resource).origin), {
+        method: event.httpMethod,
+        headers: event.headers,
+        body: hasBody && event.body ? Buffer.from(event.body, event.isBase64Encoded ? "base64" : "utf8") : undefined,
+      }),
+    );
+    return {
+      statusCode: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: await response.text(),
+      isBase64Encoded: false,
+    };
+  } catch (err) {
+    console.error("request failed:", err instanceof Error ? err.message : err);
+    return {
+      statusCode: 500,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ error: "internal", error_description: "Something went wrong. Try again." }),
+      isBase64Encoded: false,
+    };
+  }
+}
