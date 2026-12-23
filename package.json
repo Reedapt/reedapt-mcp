@@ -31,6 +31,8 @@
   },
   "files": [
     "dist",
+    "!dist/hosted.js",
+    "!dist/lambda.js",
     "README.md",
     "LICENSE",
     "skill"

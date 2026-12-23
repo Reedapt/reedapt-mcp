@@ -1,0 +1,228 @@
+// The online connector: the same tools over HTTPS, for people who connect Claude or ChatGPT to
+// their Reedapt account. The local server (index.ts) can read files on the person's computer;
+// this one runs on ours, so it must never accept a path.
+import { createHash } from "node:crypto";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import Reedapt from "reedapt";
+import { z } from "zod";
+import { addSharedTools, dubOptions, makeServer, run } from "./tools.js";
+import { VERSION } from "./version.js";
+
+export interface HostedConfig {
+  /** The address people add, such as https://mcp.reedapt.com/mcp. */
+  resource: string;
+  /** Where people sign in: the OAuth issuer. */
+  issuer: string;
+  /** Answers 200 for a connection that works. */
+  connectionUrl: string;
+  apiUrl: string;
+  /** OpenAI's proof that we own the domain, while a submission is under review. */
+  openaiChallenge?: string;
+  /** Milliseconds to wait for a download before handing back. */
+  downloadWait?: number;
+}
+
+// ChatGPT drops a tool call after about a minute.
+const MAX_WAIT_SECONDS = 40;
+const DOWNLOAD_POLL = 3_000;
+const CONNECTION_TTL = 60_000;
+const MAX_REMEMBERED = 5_000;
+const BROWSER_ORIGINS = new Set([
+  "https://claude.ai",
+  "https://claude.com",
+  "https://chatgpt.com",
+  "https://chat.openai.com",
+]);
+
+const EXTENSIONS: Record<string, string> = {
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+  "video/x-matroska": "mkv",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+};
+
+const attachedFile = z.object({
+  download_url: z.string(),
+  file_id: z.string(),
+  mime_type: z.string().optional(),
+  file_name: z.string().optional(),
+});
+
+function fileName(file: z.infer<typeof attachedFile>): string | undefined {
+  if (file.file_name && /\.[a-z0-9]{2,4}$/i.test(file.file_name)) return file.file_name;
+  const extension = EXTENSIONS[file.mime_type ?? ""];
+  return extension ? `${file.file_name || "upload"}.${extension}` : file.file_name;
+}
+
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: number): void {
+  server.registerTool(
+    "dub_media",
+    {
+      title: "Dub a video or audio file",
+      description:
+        "Dubs a video or audio file into one or more languages: transcribes, translates and voices it, keeping the timing. Takes a public https:// link to the file itself, or a file the person attached. Uses one minute of the person's plan per minute of video, per language, so tell them the languages and check get_usage before a long one. Returns one dub per language to follow with wait_for_dub. If the file is still being fetched it returns an `upload_id` instead: call this again with that upload_id and the same languages.",
+      inputSchema: {
+        media_url: z.string().url().optional().describe("A public https:// link to the video or audio file itself, not to a page that plays it."),
+        file: attachedFile.optional().describe("A video or audio file the person attached to the chat."),
+        upload_id: z.string().optional().describe("From an earlier call that was still fetching the file."),
+        ...dubOptions,
+        has_permission: z
+          .boolean()
+          .describe("True only when the person has said they own this recording, or may dub it and the voices in it. Ask them if they haven't said."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      _meta: { "openai/fileParams": ["file"] },
+    },
+    ({ media_url, file, upload_id, has_permission, ...params }) =>
+      run(async () => {
+        if (!has_permission) {
+          throw new Error("Ask the person to confirm they own this recording, or have permission to dub it and the voices in it.");
+        }
+        if ([media_url, file, upload_id].filter(Boolean).length !== 1) {
+          throw new Error("Send one of media_url, file or upload_id.");
+        }
+        let id = upload_id;
+        if (!id) {
+          const url = media_url ?? file!.download_url;
+          if (!/^https:\/\//i.test(url)) throw new Error("The link must start with https://.");
+          const upload = await reedapt().uploads.fromUrl(url, {
+            wait: false,
+            filename: file ? fileName(file) : undefined,
+          });
+          id = upload.id;
+        }
+        const deadline = Date.now() + downloadWait;
+        for (;;) {
+          const upload = await reedapt().uploads.retrieve(id);
+          if (upload.status === "uploaded") break;
+          if (upload.status === "failed") throw new Error(`The file couldn't be fetched: ${upload.error ?? "no reason given"}`);
+          if (upload.status === "used") throw new Error("This file is already being dubbed. Find it with list_dubs.");
+          if (Date.now() + DOWNLOAD_POLL > deadline) {
+            return {
+              status: "fetching_file",
+              upload_id: id,
+              next: "The dub has not started. Call dub_media again with this upload_id and the same languages.",
+            };
+          }
+          await sleep(DOWNLOAD_POLL);
+        }
+        // The same call sent twice starts one dub.
+        const key = createHash("sha256").update(JSON.stringify([id, params])).digest("hex");
+        return reedapt().dubs.create({ ...params, upload_id: id }, { idempotencyKey: `connector:${key}` });
+      }),
+  );
+}
+
+export type Handler = (request: Request) => Promise<Response>;
+
+export function makeHandler(config: HostedConfig): Handler {
+  const resource = new URL(config.resource);
+  const metadataPath = "/.well-known/oauth-protected-resource";
+  const metadataUrl = `${resource.origin}${metadataPath}${resource.pathname}`;
+  // Which connections worked in the last minute, by the token's hash.
+  const working = new Map<string, number>();
+
+  const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json", "cache-control": "no-store", ...headers },
+    });
+
+  const signIn = (invalid: boolean) =>
+    json(
+      401,
+      { error: invalid ? "invalid_token" : "unauthorized", error_description: "Connect your Reedapt account to use this." },
+      {
+        "www-authenticate": `Bearer ${invalid ? 'error="invalid_token", ' : ""}resource_metadata="${metadataUrl}", scope="dubbing"`,
+      },
+    );
+
+  /** Asked before the dubbing API sees the token: a pile of bad tokens would get this server's address held off there. */
+  async function connected(token: string): Promise<boolean> {
+    const hash = createHash("sha256").update(token).digest("hex");
+    if ((working.get(hash) ?? 0) > Date.now()) return true;
+    working.delete(hash);
+    const res = await fetch(config.connectionUrl, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 401) return false;
+    if (!res.ok) throw new Error(`connection check answered ${res.status}`);
+    if (working.size >= MAX_REMEMBERED) working.clear();
+    working.set(hash, Date.now() + CONNECTION_TTL);
+    return true;
+  }
+
+  return async (request) => {
+    const { pathname } = new URL(request.url);
+    if (request.method === "GET") {
+      if (pathname === "/health") return json(200, { ok: true });
+      if (pathname === metadataPath || pathname === metadataPath + resource.pathname) {
+        return json(
+          200,
+          {
+            resource: config.resource,
+            authorization_servers: [config.issuer],
+            scopes_supported: ["dubbing"],
+            bearer_methods_supported: ["header"],
+            resource_name: "Reedapt",
+          },
+          { "cache-control": "public, max-age=300", "access-control-allow-origin": "*" },
+        );
+      }
+      if (pathname === "/.well-known/openai-apps-challenge" && config.openaiChallenge) {
+        return new Response(config.openaiChallenge, { headers: { "content-type": "text/plain" } });
+      }
+    }
+    if (pathname !== resource.pathname) return json(404, { error: "not_found" });
+    const origin = request.headers.get("origin");
+    if (origin && !BROWSER_ORIGINS.has(origin)) return json(403, { error: "forbidden" });
+
+    const header = request.headers.get("authorization") ?? "";
+    const token = /^bearer /i.test(header) ? header.slice(7).trim() : "";
+    if (!token) return signIn(false);
+    // Only a connection's own live key: never a test key, or anything else sent by mistake.
+    if (!/^rk_live_[A-Za-z0-9_-]{16,100}$/.test(token)) return signIn(true);
+    try {
+      if (!(await connected(token))) return signIn(true);
+    } catch (err) {
+      console.error("connection check failed:", err instanceof Error ? err.message : err);
+      return json(503, { error: "unavailable", error_description: "Reedapt can't be reached right now. Try again in a minute." }, { "retry-after": "30" });
+    }
+    // Nothing is pushed to clients and no session is kept, so there is no stream to open or close.
+    if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
+
+    const client = new Reedapt({
+      apiKey: token,
+      baseURL: config.apiUrl,
+      timeout: 15_000,
+      maxRetries: 1,
+      defaultHeaders: { "User-Agent": `reedapt-connector/${VERSION}` },
+    });
+    const server = makeServer();
+    addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000);
+    addSharedTools(server, () => client, { maxWait: MAX_WAIT_SECONDS, testKeys: false });
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+      maxRequestBodySize: 512 * 1024,
+    });
+    await server.connect(transport);
+    try {
+      const response = await transport.handleRequest(request);
+      // Read it all before closing the server that is writing it.
+      const body = response.body ? await response.arrayBuffer() : null;
+      return new Response(body, { status: response.status, headers: response.headers });
+    } finally {
+      await server.close();
+    }
+  };
+}
