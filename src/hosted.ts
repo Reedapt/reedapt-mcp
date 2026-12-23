@@ -1,5 +1,5 @@
-// The online connector: the same tools over HTTPS, for people who connect Claude or ChatGPT to
-// their Reedapt account. The local server (index.ts) can read files on the person's computer;
+// The online connector: the same tools over HTTPS, for people who connect Claude, ChatGPT or
+// another AI tool to their Reedapt account. The local server (index.ts) can read files on the person's computer;
 // this one runs on ours, so it must never accept a path.
 import { createHash } from "node:crypto";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -28,12 +28,24 @@ const MAX_WAIT_SECONDS = 20;
 const DOWNLOAD_POLL = 3_000;
 const CONNECTION_TTL = 60_000;
 const MAX_REMEMBERED = 5_000;
-const BROWSER_ORIGINS = new Set([
-  "https://claude.ai",
-  "https://claude.com",
-  "https://chatgpt.com",
-  "https://chat.openai.com",
-]);
+/** The AI tools people connect. A call that says it comes from any other website is refused. */
+const TOOL_SITES = [
+  "claude.ai",
+  "claude.com",
+  "chatgpt.com",
+  "chat.openai.com",
+  "gemini.google.com",
+  "grok.com",
+  "x.ai",
+  "cursor.com", // Grok Build
+  "perplexity.ai",
+  "mistral.ai",
+  "manus.im",
+  "notion.so",
+  "notion.com",
+  "muse.ai",
+  "meta.ai",
+];
 
 const EXTENSIONS: Record<string, string> = {
   "video/mp4": "mp4",
@@ -58,6 +70,12 @@ function fileName(file: z.infer<typeof attachedFile>): string | undefined {
   if (file.file_name && /\.[a-z0-9]{2,4}$/i.test(file.file_name)) return file.file_name;
   const extension = EXTENSIONS[file.mime_type ?? ""];
   return extension ? `${file.file_name || "upload"}.${extension}` : file.file_name;
+}
+
+function fromTool(origin: string): boolean {
+  if (!URL.canParse(origin)) return false;
+  const { protocol, hostname } = new URL(origin);
+  return protocol === "https:" && TOOL_SITES.some((site) => hostname === site || hostname.endsWith(`.${site}`));
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -184,7 +202,11 @@ export function makeHandler(config: HostedConfig): Handler {
     }
     if (pathname !== resource.pathname) return json(404, { error: "not_found" });
     const origin = request.headers.get("origin");
-    if (origin && !BROWSER_ORIGINS.has(origin)) return json(403, { error: "forbidden" });
+    if (origin && !fromTool(origin)) {
+      // A tool that can't connect because of this shows up here.
+      console.error("refused origin:", JSON.stringify(origin.slice(0, 100)));
+      return json(403, { error: "forbidden" });
+    }
 
     const header = request.headers.get("authorization") ?? "";
     const token = /^bearer /i.test(header) ? header.slice(7).trim() : "";
