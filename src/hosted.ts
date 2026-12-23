@@ -23,8 +23,8 @@ export interface HostedConfig {
   downloadWait?: number;
 }
 
-// ChatGPT drops a tool call after about a minute.
-const MAX_WAIT_SECONDS = 40;
+// Some agents drop a tool call after 30 seconds, ChatGPT after about a minute; this leaves room for the calls around the wait.
+const MAX_WAIT_SECONDS = 20;
 const DOWNLOAD_POLL = 3_000;
 const CONNECTION_TTL = 60_000;
 const MAX_REMEMBERED = 5_000;
