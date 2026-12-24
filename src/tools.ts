@@ -63,11 +63,12 @@ export function makeServer(): McpServer {
 /**
  * The tools that work the same on the person's computer and online. `maxWait` is how many seconds one
  * call may wait; `testKeys` is whether the person brought their own key, which can be a test one.
+ * With `hold` (milliseconds), a wait looks once and answers a running dub after that long.
  */
 export function addSharedTools(
   server: McpServer,
   reedapt: () => Reedapt,
-  { maxWait, testKeys }: { maxWait: number; testKeys: boolean },
+  { maxWait, testKeys, hold }: { maxWait: number; testKeys: boolean; hold?: number },
 ): void {
   server.registerTool(
     "list_languages",
@@ -113,7 +114,10 @@ export function addSharedTools(
     "wait_for_dub",
     {
       title: "Wait for a dub",
-      description: `Waits until a dub completes or fails, up to timeout_seconds (at most ${maxWait}). If it is still running, it returns the latest status: call it again to keep waiting.`,
+      description:
+        hold === undefined
+          ? `Waits until a dub completes or fails, up to timeout_seconds (at most ${maxWait}). If it is still running, it returns the latest status: call it again to keep waiting.`
+          : "Checks whether a dub has completed or failed. If it is still running, it pauses briefly, then returns the latest status and when to check again.",
       inputSchema: {
         dub_id: dubId,
         timeout_seconds: z.number().int().min(5).max(maxWait).default(maxWait),
@@ -122,6 +126,18 @@ export function addSharedTools(
     },
     ({ dub_id, timeout_seconds }) =>
       run(async () => {
+        if (hold !== undefined) {
+          const asked = Date.now();
+          const dub = await reedapt().dubs.retrieve(dub_id);
+          if (dub.status === "completed" || dub.status === "failed") return dub;
+          // Answering at once would have the AI call again in a tight loop.
+          await new Promise((done) => setTimeout(done, hold - (Date.now() - asked)));
+          return {
+            still_running: true,
+            dub,
+            next: "Call wait_for_dub again in about 30 seconds, or every few minutes for a long video. If you can't pause between calls, tell the person the progress and check when they ask.",
+          };
+        }
         try {
           return await reedapt().dubs.waitUntilDone(dub_id, {
             timeout: timeout_seconds * 1000,

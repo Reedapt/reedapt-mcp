@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import Reedapt from "reedapt";
+import Reedapt, { APIError } from "reedapt";
 import { z } from "zod";
 import { addSharedTools, dubOptions, makeServer, run } from "./tools.js";
 import { VERSION } from "./version.js";
@@ -21,12 +21,22 @@ export interface HostedConfig {
   openaiChallenge?: string;
   /** Milliseconds to wait for a download before handing back. */
   downloadWait?: number;
+  /** Milliseconds a wait_for_dub call takes while the dub is running. */
+  waitHold?: number;
+  /** Milliseconds one request may spend before it answers with an error. */
+  timeLimit?: number;
 }
 
 // Some agents drop a tool call after 30 seconds, ChatGPT after about a minute; this leaves room for the calls around the wait.
 const MAX_WAIT_SECONDS = 20;
 const DOWNLOAD_POLL = 3_000;
+const WAIT_HOLD = 5_000;
+// Under the 30 seconds some agents allow, and far under Lambda's limit.
+const TIME_LIMIT = 25_000;
+// A dub is only started with this much of the time limit left, so its answer isn't cut off.
+const START_ROOM = 10_000;
 const CONNECTION_TTL = 60_000;
+const REFUSAL_TTL = 60_000;
 const MAX_REMEMBERED = 5_000;
 /** The AI tools people connect. A call that says it comes from any other website is refused. */
 const TOOL_SITES = [
@@ -80,7 +90,7 @@ function fromTool(origin: string): boolean {
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: number): void {
+function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: number, startBy: number): void {
   server.registerTool(
     "dub_media",
     {
@@ -117,24 +127,32 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: num
           });
           id = upload.id;
         }
-        const deadline = Date.now() + downloadWait;
+        const notStarted = {
+          status: "fetching_file",
+          upload_id: id,
+          next: "The dub has not started. Call dub_media again with this upload_id and the same languages.",
+        };
+        const deadline = Math.min(Date.now() + downloadWait, startBy);
         for (;;) {
           const upload = await reedapt().uploads.retrieve(id);
           if (upload.status === "uploaded") break;
           if (upload.status === "failed") throw new Error(`The file couldn't be fetched: ${upload.error ?? "no reason given"}`);
           if (upload.status === "used") throw new Error("This file is already being dubbed. Find it with list_dubs.");
-          if (Date.now() + DOWNLOAD_POLL > deadline) {
-            return {
-              status: "fetching_file",
-              upload_id: id,
-              next: "The dub has not started. Call dub_media again with this upload_id and the same languages.",
-            };
-          }
+          if (Date.now() + DOWNLOAD_POLL > deadline) return notStarted;
           await sleep(DOWNLOAD_POLL);
         }
+        if (Date.now() > startBy) return notStarted;
         // The same call sent twice starts one dub.
         const key = createHash("sha256").update(JSON.stringify([id, params])).digest("hex");
-        return reedapt().dubs.create({ ...params, upload_id: id }, { idempotencyKey: `connector:${key}` });
+        try {
+          return await reedapt().dubs.create({ ...params, upload_id: id }, { idempotencyKey: `connector:${key}` });
+        } catch (err) {
+          if (err instanceof APIError && err.status < 500) throw err;
+          // Sending the link or file again would make a new upload, and so a second dub.
+          throw new Error(
+            `The dub may or may not have started (${err instanceof Error ? err.message : err}). Check list_dubs. To try again, call dub_media with upload_id "${id}" and the same languages, not the link or file.`,
+          );
+        }
       }),
   );
 }
@@ -147,6 +165,12 @@ export function makeHandler(config: HostedConfig): Handler {
   const metadataUrl = `${resource.origin}${metadataPath}${resource.pathname}`;
   // Which connections worked in the last minute, by the token's hash.
   const working = new Map<string, number>();
+  // And which were refused. A renewed connection has a new token, so this can't hold it back.
+  const refused = new Map<string, number>();
+  const remember = (map: Map<string, number>, hash: string, ttl: number) => {
+    if (map.size >= MAX_REMEMBERED) map.clear();
+    map.set(hash, Date.now() + ttl);
+  };
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), {
@@ -168,18 +192,23 @@ export function makeHandler(config: HostedConfig): Handler {
     const hash = createHash("sha256").update(token).digest("hex");
     if ((working.get(hash) ?? 0) > Date.now()) return true;
     working.delete(hash);
+    if ((refused.get(hash) ?? 0) > Date.now()) return false;
+    refused.delete(hash);
     const res = await fetch(config.connectionUrl, {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(10_000),
     });
-    if (res.status === 401) return false;
+    if (res.status === 401) {
+      remember(refused, hash, REFUSAL_TTL);
+      return false;
+    }
     if (!res.ok) throw new Error(`connection check answered ${res.status}`);
-    if (working.size >= MAX_REMEMBERED) working.clear();
-    working.set(hash, Date.now() + CONNECTION_TTL);
+    remember(working, hash, CONNECTION_TTL);
     return true;
   }
 
   return async (request) => {
+    const answerBy = Date.now() + (config.timeLimit ?? TIME_LIMIT);
     const { pathname } = new URL(request.url);
     if (request.method === "GET") {
       if (pathname === "/health") return json(200, { ok: true });
@@ -222,16 +251,24 @@ export function makeHandler(config: HostedConfig): Handler {
     // Nothing is pushed to clients and no session is kept, so there is no stream to open or close.
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
 
+    // One clock for every API call this request makes.
+    const late = new AbortController();
+    const timer = setTimeout(
+      () => late.abort(new Error("Reedapt took too long to answer. Try again in a minute.")),
+      answerBy - Date.now(),
+    );
     const client = new Reedapt({
       apiKey: token,
       baseURL: config.apiUrl,
       timeout: 15_000,
-      maxRetries: 1,
+      // A retry can sleep for a minute on Retry-After; the AI tool can call again instead.
+      maxRetries: 0,
+      fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.any([init!.signal!, late.signal]) }),
       defaultHeaders: { "User-Agent": `reedapt-connector/${VERSION}` },
     });
     const server = makeServer();
-    addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000);
-    addSharedTools(server, () => client, { maxWait: MAX_WAIT_SECONDS, testKeys: false });
+    addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM);
+    addSharedTools(server, () => client, { maxWait: MAX_WAIT_SECONDS, testKeys: false, hold: config.waitHold ?? WAIT_HOLD });
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -244,6 +281,7 @@ export function makeHandler(config: HostedConfig): Handler {
       const body = response.body ? await response.arrayBuffer() : null;
       return new Response(body, { status: response.status, headers: response.headers });
     } finally {
+      clearTimeout(timer);
       await server.close();
     }
   };

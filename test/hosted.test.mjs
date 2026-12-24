@@ -12,6 +12,9 @@ let calls = [];
 let checks = 0;
 let uploadStatus = "uploaded";
 let authDown = false;
+let dubStatus = "processing";
+// A path the fake API answers this way instead: "hang", or an error status.
+let trouble = {};
 let api;
 let handle;
 
@@ -31,6 +34,13 @@ before(async () => {
         return req.headers.authorization === `Bearer ${GOOD}` ? answer(200, { scope: "dubbing" }) : answer(401, {});
       }
       calls.push({ method: req.method, path: req.url, headers: req.headers, body: body ? JSON.parse(body) : undefined });
+      const wrong = trouble[`${req.method} ${req.url}`];
+      if (wrong === "hang") return;
+      if (wrong) {
+        res.setHeader("retry-after", "60");
+        return answer(wrong, { error: { code: wrong === 429 ? "RATE_LIMITED" : "INTERNAL", message: "no", request_id: "req_t" } });
+      }
+      if (req.url === "/v1/dubs/job_1") return answer(200, { id: "job_1", status: dubStatus });
       const upload = { id: "up_1", filename: "a.mp4", size: 1, status: uploadStatus, part_size: 1, part_count: 1 };
       if (req.method === "POST" && req.url === "/v1/uploads") return answer(202, { ...upload, status: "fetching" });
       if (req.url === "/v1/uploads/up_1") return answer(200, { ...upload, error: uploadStatus === "failed" ? "not a video" : null });
@@ -47,13 +57,19 @@ before(async () => {
     apiUrl: `${base}/v1`,
     openaiChallenge: "proof",
     downloadWait: 50,
+    waitHold: 200,
   });
 });
-after(() => api.close());
+after(() => {
+  api.closeAllConnections();
+  api.close();
+});
 beforeEach(() => {
   calls = [];
   uploadStatus = "uploaded";
   authDown = false;
+  dubStatus = "processing";
+  trouble = {};
 });
 
 async function connect(token = GOOD) {
@@ -202,4 +218,89 @@ test("nothing starts without permission, from a path, or from a file that failed
   await refused({ upload_id: "up_1" });
   assert.ok(!calls.some((c) => c.path === "/v1/dubs"));
   await client.close();
+});
+
+const address = () => `http://127.0.0.1:${api.address().port}`;
+const make = (extra) =>
+  makeHandler({
+    resource: "https://mcp.example.com/mcp",
+    issuer: "x",
+    connectionUrl: `${address()}/connection`,
+    apiUrl: `${address()}/v1`,
+    ...extra,
+  });
+async function call(handler, name, args) {
+  const res = await handler(
+    new Request("https://mcp.example.com/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${GOOD}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    }),
+  );
+  return (await res.json()).result;
+}
+
+test("a refusal is remembered, but not one from while Auth was down", async () => {
+  const handler = make();
+  const ask = async (token) =>
+    (await handler(new Request("https://mcp.example.com/mcp", { headers: { authorization: `Bearer ${token}` } }))).status;
+  authDown = true;
+  checks = 0;
+  assert.equal(await ask(GONE), 503);
+  authDown = false;
+  assert.equal(await ask(GONE), 401);
+  assert.equal(await ask(GONE), 401);
+  assert.equal(checks, 2);
+  assert.equal(await ask(GOOD), 405);
+});
+
+test("a wait looks once, pauses while the dub runs, and says when to check again", async () => {
+  const client = await connect();
+  const wait = async () =>
+    JSON.parse((await client.callTool({ name: "wait_for_dub", arguments: { dub_id: "job_1" } })).content[0].text);
+  let began = Date.now();
+  const running = await wait();
+  assert.ok(Date.now() - began >= 190);
+  assert.equal(running.still_running, true);
+  assert.equal(running.dub.status, "processing");
+  assert.match(running.next, /30 seconds/);
+  assert.equal(calls.length, 1);
+  dubStatus = "completed";
+  calls = [];
+  assert.deepEqual(await wait(), { id: "job_1", status: "completed" });
+  assert.equal(calls.length, 1);
+  await client.close();
+});
+
+test("a slow or busy API gets a clear error in time, with no retry", async () => {
+  const handler = make({ timeLimit: 300 });
+  trouble = { "GET /v1/dubs/job_1": "hang" };
+  const began = Date.now();
+  const slow = await call(handler, "get_dub", { dub_id: "job_1" });
+  assert.ok(Date.now() - began < 2_000);
+  assert.ok(slow.isError);
+  assert.match(slow.content[0].text, /took too long/);
+  trouble = { "GET /v1/dubs/job_1": 429 };
+  calls = [];
+  const busy = await call(handler, "get_dub", { dub_id: "job_1" });
+  assert.match(busy.content[0].text, /RATE_LIMITED/);
+  assert.equal(calls.length, 1);
+});
+
+test("a dub whose start got no answer is tried again by upload_id, under the same key", async () => {
+  const handler = make({ timeLimit: 10_500, downloadWait: 50 });
+  trouble = { "POST /v1/dubs": 500 };
+  const failed = await call(handler, "dub_media", { ...dub, media_url: "https://example.com/a.mp4" });
+  assert.ok(failed.isError);
+  assert.match(failed.content[0].text, /may or may not have started.*upload_id "up_1"/);
+  const key = calls.at(-1).headers["idempotency-key"];
+  trouble = {};
+  await call(handler, "dub_media", { ...dub, upload_id: "up_1" });
+  assert.equal(calls.at(-1).headers["idempotency-key"], key);
+});
+
+test("a dub isn't started without time left to hear the answer", async () => {
+  const result = await call(make({ timeLimit: 5_000 }), "dub_media", { ...dub, upload_id: "up_1" });
+  assert.equal(JSON.parse(result.content[0].text).status, "fetching_file");
+  assert.ok(!calls.some((c) => c.path === "/v1/dubs"));
 });
