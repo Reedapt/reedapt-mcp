@@ -6,6 +6,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Reedapt, { APIError } from "reedapt";
 import { z } from "zod";
+import { addBroadcastDubTool } from "./broadcast-dubbing.js";
 import { type Register, type TwoStep, twoStepFor } from "./confirm.js";
 import { addDubEditingTools } from "./dub-editing.js";
 import { LiveApi } from "./live-api.js";
@@ -25,6 +26,8 @@ export interface HostedConfig {
   liveUrl?: string;
   /** Offers the tools that change a finished dub. */
   dubEditing?: boolean;
+  /** Offers dubbing a finished Live broadcast, to connections with both permissions. */
+  broadcastDubbing?: boolean;
   /** OpenAI's proof that we own the domain, while a submission is under review. */
   openaiChallenge?: string;
   /** Milliseconds to wait for a download before handing back. */
@@ -210,7 +213,7 @@ export function makeHandler(config: HostedConfig): Handler {
   const offered: Scope[] = config.liveUrl ? ["dubbing", "live"] : ["dubbing"];
   const never = () => undefined as never;
   const unasked: TwoStep = async () => undefined;
-  const needs = new Map<string, Scope>();
+  const needs = new Map<string, Scope[]>();
   const tools: Record<Scope, string[]> = {
     dubbing: namesOf((server) => {
       addDubTool(server as McpServer, never, 0, 0);
@@ -220,7 +223,13 @@ export function makeHandler(config: HostedConfig): Handler {
     live: config.liveUrl ? namesOf((server) => addLiveTools(server, never, unasked)) : [],
   };
   for (const [scope, names] of Object.entries(tools)) {
-    for (const name of names) needs.set(name, scope as Scope);
+    for (const name of names) needs.set(name, [scope as Scope]);
+  }
+  const broadcastDubbing = config.broadcastDubbing && config.liveUrl;
+  if (broadcastDubbing) {
+    for (const name of namesOf((server) => addBroadcastDubTool(server, never, never, unasked, { downloadWait: 0, startBy: 0 }))) {
+      needs.set(name, ["dubbing", "live"]);
+    }
   }
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -323,8 +332,8 @@ export function makeHandler(config: HostedConfig): Handler {
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
 
     const missing = (await called(request))
-      .map((name) => needs.get(name))
-      .filter((scope): scope is Scope => scope !== undefined && !scopes.includes(scope));
+      .flatMap((name) => needs.get(name) ?? [])
+      .filter((scope) => !scopes.includes(scope));
     if (missing.length) return moreAccess([...new Set(missing)]);
 
     // One clock for every API call this request makes.
@@ -357,6 +366,12 @@ export function makeHandler(config: HostedConfig): Handler {
     if (config.liveUrl && scopes.includes("live")) {
       const api = new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`);
       addLiveTools(server, () => api, twoStep);
+      if (broadcastDubbing && scopes.includes("dubbing")) {
+        addBroadcastDubTool(server, () => client, () => api, twoStep, {
+          downloadWait: config.downloadWait ?? MAX_WAIT_SECONDS * 1000,
+          startBy: answerBy - START_ROOM,
+        });
+      }
     }
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

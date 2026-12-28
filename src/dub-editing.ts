@@ -13,7 +13,7 @@ const dubId = id("The dub's id, from the tool that started it or list_dubs.");
 const line = z.number().int().min(1).describe("The line number from list_lines.");
 
 /** The library has no methods for these yet, so they go through its general request. */
-function call<T = any>(reedapt: Reedapt, method: "GET" | "POST" | "PATCH", path: string, body?: unknown, idempotencyKey?: string) {
+export function call<T = any>(reedapt: Reedapt, method: "GET" | "POST" | "PATCH", path: string, body?: unknown, idempotencyKey?: string) {
   return reedapt.request<T>(
     { method: method as "GET" | "POST", path, body, retry: method === "GET" ? "safe" : "unsafe" },
     { idempotencyKey },
