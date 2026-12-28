@@ -13,7 +13,7 @@ h1 { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 li { list-style: none; padding: 12px 0; border-bottom: 1px solid var(--line); }
 ul { padding: 0; }
 li:last-child { border: 0; padding-bottom: 0; }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 32px; }
 .name { min-width: 0; overflow-wrap: anywhere; }
 .language { font-weight: 500; }
 .file, .state, #note { color: var(--soft); font-size: 13px; }
@@ -21,11 +21,13 @@ li:last-child { border: 0; padding-bottom: 0; }
 .bar { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; margin-top: 6px; }
 .bar div { height: 100%; background: var(--blue); border-radius: 2px; transition: width .4s ease-out; }
 .error { color: var(--bad); font-size: 13px; }
-.actions { display: flex; gap: 4px; flex: none; }
+.actions { display: flex; gap: 4px; flex: none; margin-inline-start: auto; }
 button { font: inherit; font-size: 13px; font-weight: 500; min-height: 32px; border: 0; border-radius: 999px; padding: 0 14px; cursor: pointer; background: var(--button); color: var(--on-button); }
 button.quiet { background: none; color: var(--text); padding: 0 10px; }
 button.quiet:hover { text-decoration: underline; }
 button:disabled { opacity: .6; cursor: default; }
+video, audio { display: block; width: 100%; margin-top: 10px; }
+video { max-height: 400px; border-radius: 8px; background: #000; }
 button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 #note:empty { display: none; }
 #note { padding-top: 12px; }
@@ -74,19 +76,42 @@ button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   };
   const open = (url) => window.openai && window.openai.openExternal ? window.openai.openExternal({ href: url }) : request("ui/open-link", { url });
 
-  async function download(d, button) {
+  // Links last an hour, so each press asks for a new one.
+  const link = async (d) => {
+    const files = JSON.parse((await tool("get_dub_files", { dub_id: d.id })).content[0].text).files;
+    return (files.find((f) => f.kind === "dub") || files[0]).url;
+  };
+  async function press(button, sorry, work) {
     button.disabled = true;
     el("note").textContent = "";
-    try {
-      // Links last an hour, so each press asks for a new one.
-      const result = await tool("get_dub_files", { dub_id: d.id });
-      const files = JSON.parse(result.content[0].text).files;
-      await open((files.find((f) => f.kind === "dub") || files[0]).url);
-    } catch {
-      el("note").textContent = "The download didn't open. Try again, or open the dub in Reedapt.";
-    }
+    try { await work(); } catch { el("note").textContent = sorry; }
     button.disabled = false;
   }
+  const download = (d, button) => press(button, "The download didn't open. Try again, or open the dub in Reedapt.", async () => open(await link(d)));
+
+  const canPlay = document.documentElement.hasAttribute("data-plays");
+  const isSound = (d) => /\\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i.test(d.name || "");
+  const watch = (d, button) => press(button, "It can't play here right now. Try again, or open the dub in Reedapt.", async () => {
+    const url = await link(d), player = make(isSound(d) ? "audio" : "video");
+    player.controls = true;
+    player.playsInline = true;
+    player.setAttribute("aria-label", language(d.target_language) + " dub");
+    player.onplay = () => document.querySelectorAll("video, audio").forEach((p) => p !== player && p.pause());
+    await new Promise((ok, fail) => {
+      player.onloadedmetadata = ok;
+      player.onerror = fail;
+      player.src = url;
+      el("d-" + d.id).append(player);
+    }).catch((e) => { player.remove(); throw e; });
+    button.hidden = true;
+    // The link can run out while the person watches.
+    player.onerror = async () => {
+      const at = player.currentTime;
+      player.onerror = () => { player.remove(); button.hidden = false; };
+      try { player.src = await link(d); player.currentTime = at; await player.play(); } catch { player.onerror(); }
+    };
+    player.play().catch(() => {});
+  });
 
   function draw() {
     const names = [...new Set(dubs.map((d) => d.name).filter(Boolean))];
@@ -115,10 +140,16 @@ button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
             see.onclick = () => Promise.resolve(open(d.url)).catch(() => {});
             actions.append(see);
           }
-          const get = make("button", "", "Download");
+          const get = make("button", canPlay ? "quiet" : "", "Download");
           get.setAttribute("aria-label", "Download the " + language(d.target_language) + " dub");
           get.onclick = () => download(d, get);
           actions.append(get);
+          if (canPlay) {
+            const verb = isSound(d) ? "Listen" : "Watch", play = make("button", "", verb);
+            play.setAttribute("aria-label", verb + (isSound(d) ? " to the " : " the ") + language(d.target_language) + " dub");
+            play.onclick = () => watch(d, play);
+            actions.append(play);
+          }
           line.append(actions);
         } else {
           line.append(make("div", "state"));

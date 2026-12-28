@@ -24,13 +24,15 @@ interface Row {
   url?: string | null;
 }
 
-export function addProgressTool(server: McpServer, reedapt: () => Reedapt): void {
+/** mediaOrigin is where finished dubs are downloaded from; with it the card can play them. */
+export function addProgressTool(server: McpServer, reedapt: () => Reedapt, mediaOrigin?: string): void {
+  const plays = mediaOrigin ? " and plays or downloads each one when it is done" : " and offers the download when each is done";
   server.registerTool(
     "show_dub_progress",
     {
       title: "Show dub progress",
       description:
-        "Shows the progress of one or more dubs in a card that updates by itself and offers the download when each is done. Call it once after starting dubs, with all their ids, and when the person asks how their dubs are going. If the app can't show the card, tell the person the status it returns.",
+        `Shows the progress of one or more dubs in a card that updates by itself${plays}. Call it once after starting dubs, with all their ids, and when the person asks how their dubs are going or wants to watch one. If the app can't show the card, tell the person the status it returns.`,
       inputSchema: { dub_ids: z.array(z.string().min(1).max(100)).min(1).max(30).describe("The dubs' ids, from the tool that started them or list_dubs.") },
       annotations: READS,
       _meta: {
@@ -68,7 +70,14 @@ export function addProgressTool(server: McpServer, reedapt: () => Reedapt): void
     CARD_URI,
     { title: "Dub progress", mimeType: MIME },
     async () => ({
-      contents: [{ uri: CARD_URI, mimeType: MIME, text: CARD, _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } } } }],
+      contents: [
+        {
+          uri: CARD_URI,
+          mimeType: MIME,
+          text: mediaOrigin ? CARD.replace("<html ", "<html data-plays ") : CARD,
+          _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: mediaOrigin ? [mediaOrigin] : [] } } },
+        },
+      ],
     }),
   );
 }

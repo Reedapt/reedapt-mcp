@@ -31,6 +31,8 @@ export interface HostedConfig {
   broadcastDubbing?: boolean;
   /** Live features not everyone has yet; their tools are left out unless named here. */
   liveExtras?: readonly LiveExtra[];
+  /** Where finished dubs are downloaded from, such as https://files.example.com. With it, the progress card plays them. */
+  mediaOrigin?: string;
   /** OpenAI's proof that we own the domain, while a submission is under review. */
   openaiChallenge?: string;
   /** Milliseconds to wait for a download before handing back. */
@@ -377,7 +379,7 @@ export function makeHandler(config: HostedConfig): Handler {
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
       addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM);
-      addProgressTool(server, () => client);
+      addProgressTool(server, () => client, config.mediaOrigin);
       addSharedTools(server, () => client, {
         maxWait: MAX_WAIT_SECONDS,
         testKeys: false,

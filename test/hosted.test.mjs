@@ -225,6 +225,26 @@ test("the progress card: its page, its data, and older dubs by id", async () => 
   await client.close();
 });
 
+test("the card plays dubs only when it is told where they are kept", async () => {
+  const read = async (handler) => {
+    const res = await handler(
+      new Request("https://mcp.example.com/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${GOOD}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: "ui://reedapt/dub-progress-1.html" } }),
+      }),
+    );
+    const text = await res.text();
+    return JSON.parse(text.startsWith("{") ? text : text.match(/^data: (.+)$/m)[1]).result.contents[0];
+  };
+  const plays = await read(make({ mediaOrigin: "https://files.example.com" }));
+  assert.match(plays.text, /<html data-plays /);
+  assert.deepEqual(plays._meta.ui.csp.resourceDomains, ["https://files.example.com"]);
+  const without = await read(make({}));
+  assert.doesNotMatch(without.text, /<html data-plays /);
+  assert.deepEqual(without._meta.ui.csp.resourceDomains, []);
+});
+
 test("a dub that failed isn't cancelled, which would delete it", async () => {
   dubStatus = "failed";
   const client = await connect();

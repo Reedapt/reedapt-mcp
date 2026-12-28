@@ -26,6 +26,7 @@ const handle = makeHandler({
   broadcastDubbing: process.env.CONNECTOR_BROADCAST_DUBBING === "true",
   // Such as "highlights,questions,traffic", as each is released to everyone.
   liveExtras: (process.env.CONNECTOR_LIVE_EXTRAS || "").split(",").filter(isLiveExtra),
+  mediaOrigin: process.env.CONNECTOR_MEDIA_ORIGIN || undefined,
   openaiChallenge: process.env.OPENAI_APPS_CHALLENGE,
 });
 
