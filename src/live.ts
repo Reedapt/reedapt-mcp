@@ -15,6 +15,22 @@ const BROADCAST = [
 ] as const;
 const CLIP = ["id", "title", "start_ms", "end_ms", "session_id", "session_title", "created_at"] as const;
 
+/** Parts of the tools for Live features that aren't out for everyone. */
+export const LIVE_EXTRAS = ["highlights", "questions", "traffic"] as const;
+export type LiveExtra = (typeof LIVE_EXTRAS)[number];
+export const isLiveExtra = (name: string): name is LiveExtra => (LIVE_EXTRAS as readonly string[]).includes(name);
+
+const SITE = "https://reedapt.live";
+const GO_LIVE =
+  "The person starts it themselves, from https://reedapt.live/go-live or their streaming software, between 30 minutes before the start time and 2 hours after. Outside that it isn't counted as this broadcast. Their stream key is on that page: never ask for it.";
+
+const showSchedule = (s: any) => ({ ...pick(s, SCHEDULE), ...(s?.id && { url: `${SITE}/upcoming/${s.id}` }) });
+const showBroadcast = (s: any) => ({
+  ...pick(s, BROADCAST),
+  ...(s?.id && s.original_language && { url: `${SITE}/${s.id}/${String(s.original_language).toLowerCase()}` }),
+});
+const showClip = (c: any) => ({ ...pick(c, CLIP), ...(c?.id && { url: `${SITE}/clip/${c.id}` }) });
+
 const PUBLIC = "Public. It is listed on Reedapt Live and anyone can see it.";
 const REMINDERS = "Followers and people who asked to be reminded may get an email. How many isn't known here.";
 
@@ -28,13 +44,41 @@ const ms = z.number().int().min(0);
 
 /** The languages Live hears and speaks. Live has the final word. */
 const language = z.enum(["ar", "de", "en", "es", "fr", "it", "ja", "ko", "pt", "ru", "zh"]);
-const spoken = language.describe("The language spoken in the broadcast. Needed when interpret_into is given.");
+const spoken = language.describe("The language spoken in the broadcast. Live doesn't detect it: ask the person, but only when interpret_into is given.");
 const into = z
   .array(language)
-  .max(10)
-  .describe("Languages to interpret it into live, as many as the plan allows. An empty list airs the original alone. Leave out to follow the person's own interpretation settings.");
+  .max(5)
+  .describe("Languages to interpret it into live, as many as the plan allows (get_live_plan). An empty list airs the original alone. Leave out to follow the person's own interpretation settings.");
 const WHERE_LANGUAGES_APPLY =
   "Used when the person's streaming software starts the broadcast. If they start it in Reedapt, they choose the languages there.";
+
+/** What the person's Live plan allows and has left. */
+async function plan(api: LiveApi) {
+  const found = await api.get("/me/interpretation");
+  const { plan: bought, settings } = found;
+  return {
+    interpretation_available: found.available === true && !found.switched_off,
+    languages: found.languages ?? [],
+    languages_at_once: found.max_targets ?? null,
+    plan: bought?.id ?? null,
+    minutes_left: bought?.left_minutes ?? "No limit",
+    usual_settings: settings ? pick(settings, ["on", "from", "to"]) : null,
+  };
+}
+
+/** Refuses languages the plan can't do before anything is shown, and says what is left. */
+async function checkPlan(api: LiveApi, to: string[] | undefined) {
+  if (!to?.length) return {};
+  const now = await plan(api);
+  if (!now.interpretation_available) throw new Error("Live interpretation isn't available on this account right now. Leave the languages out.");
+  if (now.languages_at_once !== null && to.length > now.languages_at_once) {
+    throw new Error(`This account's plan interprets into ${now.languages_at_once} at once. Choose fewer.`);
+  }
+  if (typeof now.minutes_left === "number" && now.minutes_left <= 0) {
+    throw new Error("This account has no interpretation minutes left, so the broadcast would air in its original language only. Tell the person; plans are in Reedapt Live.");
+  }
+  return { interpretation_minutes_left: Math.floor(Number(now.minutes_left)) || now.minutes_left };
+}
 
 /** The languages as Live takes them, or undefined to leave them as they are. */
 function interpretation(from: string | undefined, to: string[] | undefined, now?: { from: string; to: string[] }) {
@@ -66,10 +110,21 @@ const future = (time: string) => {
 };
 
 async function broadcasts(api: LiveApi): Promise<any[]> {
-  return (await api.get("/me/sessions")).sessions ?? [];
+  return (await api.get("/me/sessions", { include: "scheduled" })).sessions ?? [];
 }
 
-export function addLiveTools(server: Register, live: () => LiveApi, twoStep: TwoStep): void {
+export function addLiveTools(server: Register, live: () => LiveApi, twoStep: TwoStep, extras: ReadonlySet<LiveExtra>): void {
+  server.registerTool(
+    "get_live_plan",
+    {
+      title: "Get the Live plan",
+      description:
+        "What the account's Reedapt Live plan includes: whether live interpretation is available, the languages it can interpret between, how many at once, the minutes left, and the person's usual settings. These minutes are separate from dubbing minutes. Check it before offering interpretation.",
+      annotations: READS,
+    },
+    () => run(() => plan(live())),
+  );
+
   server.registerTool(
     "list_scheduled_broadcasts",
     {
@@ -86,7 +141,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
       run(async () => {
         const found = await live().get("/me/scheduled-content", { status: when, limit, cursor });
         return fromPeople({
-          broadcasts: (found.items ?? []).map((s: any) => pick(s, SCHEDULE)),
+          broadcasts: (found.items ?? []).map(showSchedule),
           next_cursor: found.next_cursor ?? null,
         });
       }),
@@ -100,7 +155,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
       inputSchema: { schedule_id: scheduleId },
       annotations: READS,
     },
-    ({ schedule_id }) => run(async () => fromPeople({ broadcast: pick(await scheduled(live(), schedule_id), SCHEDULE) })),
+    ({ schedule_id }) => run(async () => fromPeople({ broadcast: showSchedule(await scheduled(live(), schedule_id)) })),
   );
 
   server.registerTool(
@@ -108,7 +163,8 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     {
       title: "Schedule a live broadcast",
       description:
-        "Announces a live broadcast on Reedapt Live for a date and time. It is public at once. The person goes live themselves from Reedapt or their streaming software." +
+        "Announces a live broadcast on Reedapt Live for a date and time. It is public at once: a scheduled broadcast can't be private or unlisted. To repeat one every week, schedule each date. " +
+        GO_LIVE +
         ASK_FIRST,
       inputSchema: {
         title,
@@ -125,14 +181,17 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
         const api = live();
         const at = future(starts_at);
         const languages = interpretation(spoken_language, interpret_into);
+        const left = await checkPlan(api, languages?.to);
         const would = {
           action: "Schedule a live broadcast",
           title,
           description,
-          starts_at: at,
+          starts_at,
+          starts_at_utc: at,
           ...(languages && { interpretation: languages, interpretation_note: WHERE_LANGUAGES_APPLY }),
           visibility: PUBLIC,
           emails: REMINDERS,
+          going_live: GO_LIVE,
         };
         return twoStep("schedule_broadcast", would, confirm, async () => {
           // The same confirmation sent twice announces one broadcast.
@@ -140,10 +199,10 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
           const same = (upcoming.items ?? []).find(
             (s: any) => s.kind === "live" && s.status === "scheduled" && s.title === title && Date.parse(s.scheduled_at) === Date.parse(at),
           );
-          if (same) return { done: true, already_scheduled: true, broadcast: pick(same, SCHEDULE) };
+          if (same) return { done: true, already_scheduled: true, broadcast: showSchedule(same) };
           const made = await api.send("POST", "/me/scheduled-live", { title, description, scheduled_at: at, interpretation: languages });
-          return { done: true, broadcast: pick(made, SCHEDULE) };
-        });
+          return { done: true, broadcast: showSchedule(made), going_live: GO_LIVE };
+        }, left);
       }),
   );
 
@@ -173,21 +232,22 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
         const now = await upcomingLive(api, schedule_id);
         if (now.status === "cancelled") throw new Error("That broadcast was cancelled.");
         const languages = interpretation(spoken_language, interpret_into, now.interpretation);
+        const left = await checkPlan(api, languages?.to);
         const change = { title, description, scheduled_at, interpretation: languages };
         const would = {
           action: "Change a scheduled broadcast",
           broadcast: now.title,
           schedule_id,
-          from: { title: now.title, description: now.description ?? "", starts_at: now.scheduled_at, interpretation: now.interpretation },
-          to: JSON.parse(JSON.stringify({ title, description, starts_at: scheduled_at, interpretation: languages })),
+          from: { title: now.title, description: now.description ?? "", starts_at_utc: now.scheduled_at, interpretation: now.interpretation },
+          to: JSON.parse(JSON.stringify({ title, description, starts_at, starts_at_utc: scheduled_at, interpretation: languages })),
           ...(languages && { interpretation_note: WHERE_LANGUAGES_APPLY }),
           visibility: PUBLIC,
           emails: starts_at === undefined ? "No email is sent for this change." : REMINDERS,
         };
         return twoStep("change_scheduled_broadcast", would, confirm, async () => ({
           done: true,
-          broadcast: pick(await api.send("PATCH", path(schedule_id), change), SCHEDULE),
-        }));
+          broadcast: showSchedule(await api.send("PATCH", path(schedule_id), change)),
+        }), left);
       }),
   );
 
@@ -208,14 +268,14 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
           action: "Cancel a scheduled broadcast",
           broadcast: now.title,
           schedule_id,
-          starts_at: now.scheduled_at,
+          starts_at_utc: now.scheduled_at,
           visibility: "It leaves the public list. People with its link see that it was called off.",
           emails: REMINDERS,
           can_be_undone: false,
         };
         return twoStep("cancel_scheduled_broadcast", would, confirm, async () => ({
           done: true,
-          broadcast: pick(await api.send("POST", `${path(schedule_id)}/cancel`), SCHEDULE),
+          broadcast: showSchedule(await api.send("POST", `${path(schedule_id)}/cancel`)),
         }));
       }),
   );
@@ -225,7 +285,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     {
       title: "List broadcasts",
       description:
-        "The account's broadcasts on Reedapt Live, newest first, with their status (ended for past ones), whether each is publicly listed, and views." +
+        "The account's broadcasts on Reedapt Live, newest first, with their status (ended for past ones), whether each is publicly listed, views, and the link to watch it. Videos the person uploaded to Live aren't in this list: they are at https://reedapt.live/studio/content." +
         WRITTEN_BY_OTHERS,
       inputSchema: { limit, offset },
       annotations: READS,
@@ -233,7 +293,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     ({ limit, offset }) =>
       run(async () => {
         const { items, ...rest } = page(await broadcasts(live()), offset, limit);
-        return fromPeople({ broadcasts: items.map((s) => pick(s, BROADCAST)), ...rest });
+        return fromPeople({ broadcasts: items.map(showBroadcast), ...rest });
       }),
   );
 
@@ -242,7 +302,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     {
       title: "Edit a broadcast's details",
       description:
-        "Changes a broadcast's title or description, or whether it is publicly listed. Leave `listed` out to keep it as it is. A change to a listed broadcast takes two steps: the first call changes nothing and returns what would happen and a `confirm` code. Ask the person first; call again with that code only if they say yes.",
+        "Changes a broadcast's title or description, or whether it is publicly listed. There is no private setting: an unlisted broadcast can still be watched by anyone with its link, so say that if the person asks to make it private. Leave `listed` out to keep it as it is. A change to a listed broadcast takes two steps: the first call changes nothing and returns what would happen and a `confirm` code. Ask the person first; call again with that code only if they say yes.",
       inputSchema: {
         broadcast_id: broadcastId,
         title: title.optional(),
@@ -261,7 +321,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
         if (!now) throw new Error("That broadcast wasn't found on your account.");
         const save = async () => ({
           done: true,
-          broadcast: pick(await api.send("PATCH", `/sessions/${broadcast_id}`, change), BROADCAST),
+          broadcast: showBroadcast(await api.send("PATCH", `/sessions/${broadcast_id}`, change)),
         });
         if (!(listed ?? now.listed)) return save();
         const would = {
@@ -298,11 +358,11 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     {
       title: "Make a clip",
       description:
-        "Marks a short part of a past broadcast as a clip that anyone with its link can watch. Take the times from get_broadcast_transcript and check them with the person.",
+        "Marks 5 to 60 seconds of a past broadcast as a clip that anyone with its link can watch, up to 20 a day. The clip is a link (`url`), not a file to download. Take the times from get_broadcast_transcript and check them with the person.",
       inputSchema: { broadcast_id: broadcastId, title: z.string().trim().min(1).max(100), start_ms: ms, end_ms: ms },
       annotations: changes(false, false),
     },
-    ({ broadcast_id, ...clip }) => run(async () => pick(await live().send("POST", `/sessions/${broadcast_id}/clips`, clip), CLIP)),
+    ({ broadcast_id, ...clip }) => run(async () => showClip(await live().send("POST", `/sessions/${broadcast_id}/clips`, clip))),
   );
 
   server.registerTool(
@@ -312,10 +372,10 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
       description: "The clips the person has made, with the broadcast each came from." + WRITTEN_BY_OTHERS,
       annotations: READS,
     },
-    () => run(async () => fromPeople({ clips: ((await live().get("/me/clips")).clips ?? []).map((c: any) => pick(c, CLIP)) })),
+    () => run(async () => fromPeople({ clips: ((await live().get("/me/clips")).clips ?? []).map(showClip) })),
   );
 
-  server.registerTool(
+  if (extras.has("highlights")) server.registerTool(
     "list_highlights",
     {
       title: "List highlights",
@@ -329,7 +389,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
       run(async () => fromPeople({ highlights: (await live().get(`/me/sessions/${broadcast_id}/highlights`)).highlights ?? [] })),
   );
 
-  server.registerTool(
+  if (extras.has("highlights")) server.registerTool(
     "make_highlight",
     {
       title: "Make a highlight",
@@ -379,12 +439,12 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     {
       title: "Set chapters",
       description:
-        "Replaces all of a broadcast's chapters. Viewers see them. On a publicly listed broadcast the first call changes nothing and returns the old and new chapters and a `confirm` code. Ask the person first; call again with that code only if they say yes.",
+        "Replaces all of a broadcast's chapters. Viewers see them. Give 3 to 100: the first starts at 0, and each at least 10 seconds after the one before. On a publicly listed broadcast the first call changes nothing and returns the old and new chapters and a `confirm` code. Ask the person first; call again with that code only if they say yes.",
       inputSchema: {
         broadcast_id: broadcastId,
         chapters: z
-          .array(z.object({ start_seconds: z.number().int().min(0), title: z.string().trim().min(1).max(200) }))
-          .min(1)
+          .array(z.object({ start_seconds: z.number().int().min(0), title: z.string().trim().min(1).max(100) }))
+          .min(3)
           .max(100),
         confirm: confirmArg,
       },
@@ -392,6 +452,10 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     },
     ({ broadcast_id, chapters, confirm }) =>
       run(async () => {
+        if (chapters[0].start_seconds !== 0) throw new Error("The first chapter must start at 0.");
+        if (chapters.some((c, i) => i > 0 && c.start_seconds - chapters[i - 1].start_seconds < 10)) {
+          throw new Error("Put the chapters in order, each at least 10 seconds after the one before.");
+        }
         const api = live();
         const save = async () =>
           pick(await api.send("PUT", `/sessions/${broadcast_id}/chapters`, { chapters }), ["chapters", "duration_seconds"]);
@@ -433,7 +497,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
         playlist_id: id("The playlist to change, from list_playlists. Leave out to create one.").optional(),
         title: z.string().trim().min(1).max(150).optional(),
         description: z.string().trim().max(5000).optional(),
-        broadcast_ids: z.array(id("A broadcast's id.")).max(200).optional(),
+        broadcast_ids: z.array(id("A broadcast's id.")).max(500).optional(),
         confirm: confirmArg,
       },
       annotations: changes(true, false),
@@ -489,10 +553,11 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     {
       title: "Get analytics",
       description:
-        "Views, watch time, followers and languages for the whole channel, or for one broadcast with broadcast_id. report traffic is where viewers came from; report watching is who is watching a broadcast right now (needs broadcast_id)." +
+        "Views, watch time, followers and languages for the whole channel, or for one broadcast with broadcast_id. report watching is how many are watching a broadcast right now (needs broadcast_id)." +
+        (extras.has("traffic") ? " report traffic is where viewers came from." : "") +
         WRITTEN_BY_OTHERS,
       inputSchema: {
-        report: z.enum(["overview", "traffic", "watching"]).default("overview"),
+        report: z.enum(extras.has("traffic") ? ["overview", "watching", "traffic"] : ["overview", "watching"]).default("overview"),
         broadcast_id: broadcastId.optional(),
         days: z
           .union([z.literal(7), z.literal(28), z.literal(90), z.literal(365)])
@@ -516,11 +581,14 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
   server.registerTool(
     "get_chat_review",
     {
-      title: "Read chat questions or held messages",
+      title: extras.has("questions") ? "Read chat questions or held messages" : "Read held chat messages",
       description:
-        "For one of the person's broadcasts: the questions viewers asked, or the messages held back for review. Read only: answering and approving are done in Reedapt." +
+        (extras.has("questions")
+          ? "For one of the person's broadcasts: the questions viewers asked, or the messages held back for review."
+          : "For one of the person's broadcasts: the chat messages held back for review. Other chat messages can't be read from here.") +
+        " Read only: answering and approving are done in Reedapt." +
         WRITTEN_BY_OTHERS,
-      inputSchema: { broadcast_id: broadcastId, show: z.enum(["questions", "held"]).default("questions") },
+      inputSchema: { broadcast_id: broadcastId, show: extras.has("questions") ? z.enum(["questions", "held"]).default("questions") : z.enum(["held"]).default("held") },
       annotations: READS,
     },
     ({ broadcast_id, show }) =>

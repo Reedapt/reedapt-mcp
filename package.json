@@ -36,6 +36,9 @@
     "!dist/dub-editing.js",
     "!dist/live-api.js",
     "!dist/live.js",
+    "!dist/broadcast-dubbing.js",
+    "!dist/progress.js",
+    "!dist/progress-card.js",
     "README.md",
     "LICENSE",
     "skill"

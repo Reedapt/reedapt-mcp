@@ -2,6 +2,7 @@
 import Reedapt, { APIError } from "reedapt";
 import { z } from "zod";
 import { ASK_FIRST, type Register, type TwoStep, WRITTEN_BY_OTHERS, changes, confirmArg, fromPeople } from "./confirm.js";
+import { FOLLOW } from "./progress.js";
 import { READS, addLineTools, run } from "./tools.js";
 
 const id = (what: string) =>
@@ -48,7 +49,7 @@ export function addDubEditingTools(server: Register, reedapt: () => Reedapt, two
     {
       title: "Change a speaker",
       description:
-        "Changes a speaker's name, gender or voice. It doesn't voice anything again: a new voice or gender is only heard after their lines are re-voiced (revoice_line).",
+        "Changes a speaker's name, gender or voice. It doesn't voice anything again: a new voice or gender is only heard after their lines are re-voiced (revoice_line), one at a time and each with a yes. Say how many lines that is first; for a speaker with many, https://dub.reedapt.com is quicker. For a woman's or man's voice, choose one from list_voices.",
       inputSchema: {
         dub_id: dubId,
         speaker_id: id("The speaker's id, from get_speakers."),
@@ -106,7 +107,7 @@ export function addDubEditingTools(server: Register, reedapt: () => Reedapt, two
     {
       title: "Dub into more languages",
       description:
-        "Makes new dubs of this dub's original, one per language. Each uses the original's length in minutes from the plan." + ASK_FIRST,
+        "Makes new dubs of this dub's original, one per language, so the file isn't needed again. Each uses the original's length in minutes from the plan." + ASK_FIRST,
       inputSchema: {
         dub_id: dubId,
         target_languages: z.array(z.string().trim().toLowerCase().min(2).max(20)).min(1).max(30).describe("Codes from list_languages."),
@@ -135,7 +136,8 @@ export function addDubEditingTools(server: Register, reedapt: () => Reedapt, two
           confirm,
           async (code) => {
             try {
-              return await call(reedapt(), "POST", `/dubs/${dub_id}/languages`, { target_languages: languages }, `connector:more:${code}`);
+              const made = await call(reedapt(), "POST", `/dubs/${dub_id}/languages`, { target_languages: languages }, `connector:more:${code}`);
+              return { ...made, next: FOLLOW };
             } catch (err) {
               if (err instanceof APIError && err.status < 500) throw err;
               throw new Error(

@@ -4,12 +4,16 @@ import { test } from "node:test";
 import { ALL, connect, fake, key, make, names, rpc, seen, twoSteps, use, writes } from "./fake.mjs";
 
 const schedule = { id: "s1", kind: "live", title: "Sunday", description: "", status: "scheduled", scheduled_at: "2031-01-05T09:00:00Z", creator_id: "c" };
-const session = { id: "b1", title: "Last week", description: "", status: "ended", listed: true, user_id: "181", recording_s3_url: "s3://private" };
+const session = { id: "b1", title: "Last week", description: "", status: "ended", original_language: "en", listed: true, user_id: "181", recording_s3_url: "s3://private" };
 
 fake(() => ({
   "GET /me/scheduled-content": { items: [schedule] },
   "GET /me/scheduled-content/s1": { schedule, content: null },
   "GET /me/sessions": { sessions: [session, { ...session, id: "b2", listed: false }] },
+  "GET /me/interpretation": {
+    available: true, switched_off: false, languages: ["en", "es", "fr", "de"], max_targets: 2,
+    settings: { on: true, from: "en", to: ["fr"], glossary: ["private"] }, plan: { id: "standard", left_minutes: 41.6 },
+  },
   "GET /me/playlists": { playlists: [{ id: "p1", title: "Series", session_ids: ["b1"] }] },
   "GET /sessions/b1/chapters": { chapters: [{ start_seconds: 0, title: "Old" }] },
 }));
@@ -17,7 +21,7 @@ fake(() => ({
 const LIVE = [
   "list_scheduled_broadcasts", "get_scheduled_broadcast", "schedule_broadcast", "change_scheduled_broadcast",
   "cancel_scheduled_broadcast", "list_broadcasts", "edit_broadcast", "get_broadcast_transcript", "make_clip",
-  "list_clips", "list_highlights", "make_highlight", "get_chapters", "set_chapters", "list_playlists",
+  "list_clips", "get_live_plan", "get_chapters", "set_chapters", "list_playlists",
   "save_playlist", "get_analytics", "get_chat_review",
 ];
 
@@ -109,7 +113,8 @@ test("without Live's address there are no Live tools", async () => {
 test("scheduling is previewed, then done", async () => {
   seen.data["GET /me/scheduled-content"] = { items: [] };
   const { would, sent } = await twoSteps(await connect(), "schedule_broadcast", { title: "Sunday", starts_at: "2031-01-05T10:00:00+01:00" });
-  assert.equal(would.starts_at, "2031-01-05T09:00:00.000Z");
+  assert.deepEqual([would.starts_at, would.starts_at_utc], ["2031-01-05T10:00:00+01:00", "2031-01-05T09:00:00.000Z"]);
+  assert.match(would.going_live, /reedapt\.live\/go-live.*30 minutes before/);
   assert.match(would.visibility, /^Public/);
   assert.deepEqual(sent.map((c) => [c.method, c.path, c.body]), [
     ["POST", "/me/scheduled-live", { title: "Sunday", description: "", scheduled_at: "2031-01-05T09:00:00.000Z" }],
@@ -195,10 +200,11 @@ test("editing a listed broadcast is previewed; an unlisted one is saved at once"
 
 test("a highlight is unlisted unless asked, and a listed one is previewed", async () => {
   const args = { broadcast_id: "b1", title: "Best", start_ms: 0, end_ms: 9000 };
-  await use(await connect(), "make_highlight", args);
+  const handle = make({ liveExtras: ["highlights"] });
+  await use(await connect(ALL, handle), "make_highlight", args);
   assert.equal(writes()[0].body.listed, false);
   seen.calls = [];
-  const { sent } = await twoSteps(await connect(), "make_highlight", { ...args, listed: true });
+  const { sent } = await twoSteps(await connect(ALL, handle), "make_highlight", { ...args, listed: true });
   assert.equal(sent[0].body.listed, true);
 });
 
@@ -218,7 +224,7 @@ test("a playlist with videos is previewed before it is saved", async () => {
 });
 
 test("chapters on a listed broadcast are previewed; on an unlisted one they are saved at once", async () => {
-  const chapters = [{ start_seconds: 0, title: "New" }];
+  const chapters = [0, 10, 25].map((start_seconds) => ({ start_seconds, title: `New ${start_seconds}` }));
   const listed = await twoSteps(await connect(), "set_chapters", { broadcast_id: "b1", chapters });
   assert.deepEqual(listed.would.old_chapters, [{ start_seconds: 0, title: "Old" }]);
   assert.deepEqual(listed.would.new_chapters, chapters);
@@ -244,7 +250,7 @@ test("a transcript comes a page at a time, marked as content", async () => {
 });
 
 test("the other reads and writes use the routes Live lets connected apps reach", async () => {
-  const client = await connect();
+  const client = await connect(ALL, make({ liveExtras: ["highlights", "questions", "traffic"] }));
   seen.data["GET /sessions/b1/chat/held"] = { held: [{ id: "1", body: "x", reason: "link", author: { display_name: "Ann", creator_id: "c" } }] };
   seen.data["GET /sessions/b1/chat/questions"] = { open: true, questions: [] };
   for (const path of ["/me/clips", "/me/sessions/b1/highlights", "/me/analytics", "/me/analytics/traffic",
@@ -264,6 +270,47 @@ test("the other reads and writes use the routes Live lets connected apps reach",
   }
   assert.ok(seen.calls.every((c) => c.headers.authorization === `Bearer ${ALL}`));
   assert.deepEqual(writes().map((c) => `${c.method} ${c.path}`), ["POST /sessions/b1/clips"]);
+});
+
+test("features that aren't out yet aren't offered", async () => {
+  const { tools } = await (await connect()).listTools();
+  assert.ok(!tools.some((t) => /highlight/.test(t.name)));
+  assert.doesNotMatch(JSON.stringify(tools), /highlight|questions viewers|traffic/i);
+});
+
+test("languages the plan can't do are refused before anything is shown", async () => {
+  const args = { title: "Sunday", starts_at: "2031-01-05T09:00:00Z", spoken_language: "en" };
+  const client = await connect();
+  const many = await use(client, "schedule_broadcast", { ...args, interpret_into: ["fr", "es", "de"] });
+  assert.match(many.text, /interprets into 2 at once/);
+  const { would } = (await use(client, "schedule_broadcast", { ...args, interpret_into: ["fr"] })).value;
+  assert.equal(would.interpretation_minutes_left, 41);
+  seen.data["GET /me/interpretation"] = { available: true, max_targets: 2, plan: { id: "free", left_minutes: 0 } };
+  assert.match((await use(client, "schedule_broadcast", { ...args, interpret_into: ["fr"] })).text, /no interpretation minutes left/);
+  assert.deepEqual(writes(), []);
+});
+
+test("the plan is told without the person's private words", async () => {
+  const { value, text } = await use(await connect(), "get_live_plan");
+  assert.deepEqual([value.plan, value.languages_at_once, value.minutes_left], ["standard", 2, 41.6]);
+  assert.doesNotMatch(text, /private/);
+});
+
+test("answers carry the links people open", async () => {
+  const client = await connect();
+  assert.equal((await use(client, "list_scheduled_broadcasts")).value.broadcasts[0].url, "https://reedapt.live/upcoming/s1");
+  assert.equal((await use(client, "list_broadcasts")).value.broadcasts[0].url, "https://reedapt.live/b1/en");
+  seen.data["GET /me/clips"] = { clips: [{ id: "abc", title: "Best" }] };
+  assert.equal((await use(client, "list_clips")).value.clips[0].url, "https://reedapt.live/clip/abc");
+});
+
+test("chapters that Live would refuse are refused before being shown", async () => {
+  const chapters = (...at) => at.map((start_seconds) => ({ start_seconds, title: "x" }));
+  const client = await connect();
+  for (const [at, words] of [[[5, 20, 40], /start at 0/], [[0, 5, 40], /10 seconds/]]) {
+    assert.match((await use(client, "set_chapters", { broadcast_id: "b1", chapters: chapters(...at) })).text, words);
+  }
+  assert.deepEqual(writes(), []);
 });
 
 test("an id can't reach another route", async () => {
