@@ -6,6 +6,9 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Reedapt, { APIError } from "reedapt";
 import { z } from "zod";
+import { type Register, type TwoStep, twoStepFor } from "./confirm.js";
+import { LiveApi } from "./live-api.js";
+import { addLiveTools } from "./live.js";
 import { addSharedTools, dubOptions, makeServer, run } from "./tools.js";
 import { VERSION } from "./version.js";
 
@@ -17,6 +20,8 @@ export interface HostedConfig {
   /** Answers 200 for a connection that works. */
   connectionUrl: string;
   apiUrl: string;
+  /** Reedapt Live's API. Without it there are no Live tools. */
+  liveUrl?: string;
   /** OpenAI's proof that we own the domain, while a submission is under review. */
   openaiChallenge?: string;
   /** Milliseconds to wait for a download before handing back. */
@@ -38,6 +43,7 @@ const START_ROOM = 10_000;
 const CONNECTION_TTL = 60_000;
 const REFUSAL_TTL = 60_000;
 const MAX_REMEMBERED = 5_000;
+const MAX_BODY = 512 * 1024;
 /** The AI tools people connect. A call that says it comes from any other website is refused. */
 const TOOL_SITES = [
   "claude.ai",
@@ -89,6 +95,8 @@ function fromTool(origin: string): boolean {
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+type Scope = "dubbing" | "live";
 
 function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: number, startBy: number): void {
   server.registerTool(
@@ -157,20 +165,59 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: num
   );
 }
 
+/** The names of the tools an add function registers. */
+function namesOf(add: (server: Register) => void): string[] {
+  const names: string[] = [];
+  add({ registerTool: ((name: string) => names.push(name)) as unknown as Register["registerTool"] });
+  return names;
+}
+
+/** The tools a request calls, without using up its body. */
+async function called(request: Request): Promise<string[]> {
+  if (Number(request.headers.get("content-length")) > MAX_BODY) return [];
+  try {
+    const text = await request.clone().text();
+    if (text.length > MAX_BODY) return [];
+    return [JSON.parse(text)]
+      .flat()
+      .filter((message) => message?.method === "tools/call")
+      .map((message) => String(message.params?.name));
+  } catch {
+    // Not JSON: the transport answers that.
+    return [];
+  }
+}
+
 export type Handler = (request: Request) => Promise<Response>;
 
 export function makeHandler(config: HostedConfig): Handler {
   const resource = new URL(config.resource);
   const metadataPath = "/.well-known/oauth-protected-resource";
   const metadataUrl = `${resource.origin}${metadataPath}${resource.pathname}`;
-  // Which connections worked in the last minute, by the token's hash.
-  const working = new Map<string, number>();
+  // Which connections worked in the last minute and what each may do, by the token's hash.
+  const working = new Map<string, { until: number; scopes: Scope[] }>();
   // And which were refused. A renewed connection has a new token, so this can't hold it back.
   const refused = new Map<string, number>();
-  const remember = (map: Map<string, number>, hash: string, ttl: number) => {
+  const remember = <T>(map: Map<string, T>, hash: string, value: T) => {
     if (map.size >= MAX_REMEMBERED) map.clear();
-    map.set(hash, Date.now() + ttl);
+    map.set(hash, value);
   };
+
+  // What this deployment can be asked to do, and which permission each tool needs.
+  const offered: Scope[] = config.liveUrl ? ["dubbing", "live"] : ["dubbing"];
+  const never = () => undefined as never;
+  const unasked: TwoStep = async () => undefined;
+  const needs = new Map<string, Scope>();
+  const tools: Record<Scope, string[]> = {
+    dubbing: namesOf((server) => {
+      addDubTool(server as McpServer, never, 0, 0);
+      addSharedTools(server as McpServer, never, { maxWait: MAX_WAIT_SECONDS, testKeys: false });
+    }),
+    live: config.liveUrl ? namesOf((server) => addLiveTools(server, never, unasked)) : [],
+  };
+  for (const [scope, names] of Object.entries(tools)) {
+    for (const name of names) needs.set(name, scope as Scope);
+  }
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), {
@@ -183,28 +230,46 @@ export function makeHandler(config: HostedConfig): Handler {
       401,
       { error: invalid ? "invalid_token" : "unauthorized", error_description: "Connect your Reedapt account to use this." },
       {
-        "www-authenticate": `Bearer ${invalid ? 'error="invalid_token", ' : ""}resource_metadata="${metadataUrl}", scope="dubbing"`,
+        "www-authenticate": `Bearer ${invalid ? 'error="invalid_token", ' : ""}resource_metadata="${metadataUrl}", scope="${offered.join(" ")}"`,
       },
     );
 
-  /** Asked before the dubbing API sees the token: a pile of bad tokens would get this server's address held off there. */
-  async function connected(token: string): Promise<boolean> {
+  const moreAccess = (scopes: Scope[]) => {
+    const scope = scopes.join(" ");
+    return json(
+      403,
+      { error: "insufficient_scope", error_description: "Connect Reedapt again and allow this to use it." },
+      { "www-authenticate": `Bearer error="insufficient_scope", scope="${scope}", resource_metadata="${metadataUrl}"` },
+    );
+  };
+
+  /**
+   * What the connection may do, or null if it has ended. Asked before the dubbing API sees the token: a pile
+   * of bad tokens would get this server's address held off there.
+   */
+  async function connected(token: string): Promise<Scope[] | null> {
     const hash = createHash("sha256").update(token).digest("hex");
-    if ((working.get(hash) ?? 0) > Date.now()) return true;
+    const known = working.get(hash);
+    if (known && known.until > Date.now()) return known.scopes;
     working.delete(hash);
-    if ((refused.get(hash) ?? 0) > Date.now()) return false;
+    if ((refused.get(hash) ?? 0) > Date.now()) return null;
     refused.delete(hash);
     const res = await fetch(config.connectionUrl, {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(10_000),
     });
     if (res.status === 401) {
-      remember(refused, hash, REFUSAL_TTL);
-      return false;
+      remember(refused, hash, Date.now() + REFUSAL_TTL);
+      return null;
     }
     if (!res.ok) throw new Error(`connection check answered ${res.status}`);
-    remember(working, hash, CONNECTION_TTL);
-    return true;
+    const { scopes: named } = ((await res.json()) ?? {}) as { scopes?: unknown };
+    // An Auth that doesn't say yet only ever gave dubbing.
+    const scopes = Array.isArray(named)
+      ? (["dubbing", "live"] as const).filter((scope) => named.includes(scope))
+      : (["dubbing"] as Scope[]);
+    remember(working, hash, { until: Date.now() + CONNECTION_TTL, scopes });
+    return scopes;
   }
 
   return async (request) => {
@@ -218,7 +283,7 @@ export function makeHandler(config: HostedConfig): Handler {
           {
             resource: config.resource,
             authorization_servers: [config.issuer],
-            scopes_supported: ["dubbing"],
+            scopes_supported: offered,
             bearer_methods_supported: ["header"],
             resource_name: "Reedapt",
           },
@@ -242,14 +307,21 @@ export function makeHandler(config: HostedConfig): Handler {
     if (!token) return signIn(false);
     // Only a connection's own live key: never a test key, or anything else sent by mistake.
     if (!/^rk_live_[A-Za-z0-9_-]{16,100}$/.test(token)) return signIn(true);
+    let scopes: Scope[] | null;
     try {
-      if (!(await connected(token))) return signIn(true);
+      scopes = await connected(token);
+      if (!scopes) return signIn(true);
     } catch (err) {
       console.error("connection check failed:", err instanceof Error ? err.message : err);
       return json(503, { error: "unavailable", error_description: "Reedapt can't be reached right now. Try again in a minute." }, { "retry-after": "30" });
     }
     // Nothing is pushed to clients and no session is kept, so there is no stream to open or close.
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
+
+    const missing = (await called(request))
+      .map((name) => needs.get(name))
+      .filter((scope): scope is Scope => scope !== undefined && !scopes.includes(scope));
+    if (missing.length) return moreAccess([...new Set(missing)]);
 
     // One clock for every API call this request makes.
     const late = new AbortController();
@@ -267,12 +339,19 @@ export function makeHandler(config: HostedConfig): Handler {
       defaultHeaders: { "User-Agent": `reedapt-connector/${VERSION}` },
     });
     const server = makeServer();
-    addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM);
-    addSharedTools(server, () => client, { maxWait: MAX_WAIT_SECONDS, testKeys: false, hold: config.waitHold ?? WAIT_HOLD });
+    const twoStep = twoStepFor(token);
+    if (scopes.includes("dubbing")) {
+      addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM);
+      addSharedTools(server, () => client, { maxWait: MAX_WAIT_SECONDS, testKeys: false, hold: config.waitHold ?? WAIT_HOLD });
+    }
+    if (config.liveUrl && scopes.includes("live")) {
+      const api = new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`);
+      addLiveTools(server, () => api, twoStep);
+    }
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
-      maxRequestBodySize: 512 * 1024,
+      maxRequestBodySize: MAX_BODY,
     });
     await server.connect(transport);
     try {

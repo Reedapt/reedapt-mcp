@@ -154,7 +154,7 @@ export function addSharedTools(
     "list_dubs",
     {
       title: "List dubs",
-      description: "The account's API dubs, newest first.",
+      description: "The account's dubs, newest first: those made on the website and those made through the API or a connected app.",
       inputSchema: {
         limit: z.number().int().min(1).max(100).default(20),
         offset: z.number().int().min(0).default(0),

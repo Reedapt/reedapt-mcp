@@ -33,6 +33,8 @@
     "dist",
     "!dist/hosted.js",
     "!dist/lambda.js",
+    "!dist/live-api.js",
+    "!dist/live.js",
     "README.md",
     "LICENSE",
     "skill"

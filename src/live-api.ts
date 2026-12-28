@@ -1,0 +1,112 @@
+// The online connector's calls to Reedapt Live, with the person's own connection.
+import { z } from "zod";
+
+const TIMEOUT = 10_000;
+
+/** Why Live said no, in words for the person. */
+const REFUSALS: Record<string, string> = {
+  not_allowed: "Connected apps can't do that.",
+  insufficient_scope: "This connection doesn't have permission for that. Connect Reedapt again and allow it.",
+  not_released: "This isn't available on your account yet.",
+  invalid_key: "This connection has ended. Connect Reedapt again.",
+  temporarily_unavailable: "Reedapt can't do that right now. Try again in a minute.",
+  start_too_soon: "That start time is too soon. Choose a later one.",
+  invalid_title: "The title must be 1 to 255 characters.",
+  invalid_title_or_time: "Give a title of 1 to 255 characters and a start time in the future.",
+  description_too_long: "That description is too long.",
+  schedule_live: "That broadcast is live now. End it from Reedapt.",
+  schedule_ended: "That broadcast has already ended.",
+  schedule_not_editable: "That broadcast can't be changed any more.",
+};
+
+export const NOT_RELEASED = REFUSALS.not_released;
+
+const UNSURE = "The change may or may not have been made. Check before trying again.";
+
+export type Query = Record<string, string | number | undefined>;
+
+export class LiveApi {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly token: string,
+    /** Aborted when the request this belongs to is out of time. */
+    private readonly late: AbortSignal,
+    private readonly userAgent: string,
+  ) {}
+
+  get<T = any>(path: string, query?: Query): Promise<T> {
+    return this.send<T>("GET", path, undefined, query);
+  }
+
+  send<T = any>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
+    return this.call(method, path, body, query).catch((err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      // Nothing that reaches the AI tool or a log may carry the key.
+      throw new Error(message.split(this.token).join("[key]"));
+    }) as Promise<T>;
+  }
+
+  private async call(method: string, path: string, body?: unknown, query?: Query): Promise<unknown> {
+    const url = new URL(this.baseUrl.replace(/\/+$/, "") + path);
+    for (const [name, value] of Object.entries(query ?? {})) {
+      if (value !== undefined) url.searchParams.set(name, String(value));
+    }
+    const reads = method === "GET";
+    let status: number;
+    let text: string;
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          "user-agent": this.userAgent,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        // A redirect would carry the key somewhere else.
+        redirect: "error",
+        signal: AbortSignal.any([AbortSignal.timeout(TIMEOUT), this.late]),
+      });
+      status = res.status;
+      text = await res.text();
+    } catch {
+      throw new Error(reads ? "Reedapt can't be reached right now. Try again in a minute." : `Reedapt didn't answer. ${UNSURE}`);
+    }
+    let answer: any;
+    try {
+      answer = text ? JSON.parse(text) : null;
+    } catch {
+      answer = undefined;
+    }
+    if (status >= 200 && status < 300 && answer !== undefined) return answer;
+    const code = [answer?.error, answer?.code].find((c) => typeof c === "string") as string | undefined;
+    if (code && Object.hasOwn(REFUSALS, code)) throw new Error(REFUSALS[code]);
+    if (status >= 400 && status < 500) {
+      const errors = Array.isArray(answer?.errors) ? answer.errors.map((e: unknown) => (typeof e === "string" ? e : JSON.stringify(e))) : [];
+      if (typeof answer?.detail === "string") throw new Error(answer.detail);
+      if (errors.length) throw new Error(errors.join(" "));
+      if (status === 404) throw new Error("That wasn't found on your account.");
+      throw new Error(`Reedapt refused that${code ? ` (${code})` : ""}.`);
+    }
+    throw new Error(`Something went wrong at Reedapt. ${reads ? "Try again in a minute." : UNSURE}`);
+  }
+}
+
+export function pick(from: any, keys: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(keys.filter((key) => from?.[key] !== undefined).map((key) => [key, from[key]]));
+}
+
+export function page<T>(all: T[], offset: number, limit: number) {
+  const items = all.slice(offset, offset + limit);
+  return { items, total: all.length, next_offset: offset + items.length < all.length ? offset + items.length : null };
+}
+
+export const id = (what: string) =>
+  z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/, "Not an id.")
+    .describe(what);
+
+export const when = z.iso
+  .datetime({ offset: true })
+  .describe("A date and time with its time zone, such as 2027-01-10T18:00:00+01:00. Ask the person their time zone if you don't know it.");
