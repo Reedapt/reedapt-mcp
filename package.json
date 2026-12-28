@@ -33,6 +33,9 @@
     "dist",
     "!dist/hosted.js",
     "!dist/lambda.js",
+    "!dist/dub-editing.js",
+    "!dist/live-api.js",
+    "!dist/live.js",
     "README.md",
     "LICENSE",
     "skill"

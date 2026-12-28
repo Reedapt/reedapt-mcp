@@ -37,7 +37,7 @@ Node.js 18 or later.
 | `dub_media` | Upload a local file or a public link and start one dub per language, with optional `instructions` (names to keep, tone) |
 | `get_dub` | A dub's status, stage and progress |
 | `wait_for_dub` | Wait up to 4 minutes for a dub to finish; call again to keep waiting |
-| `list_dubs` | The account's API dubs, newest first |
+| `list_dubs` | The account's dubs, newest first, including those made on the website |
 | `get_dub_files` | Download links for a finished dub |
 | `get_transcript` | The dub's lines, original and dubbed, 200 at a time |
 | `get_subtitles` | SRT or WebVTT, in the dub's language or the original's |
@@ -49,6 +49,10 @@ Node.js 18 or later.
 | `cancel_dub` | Stop a dub that hasn't finished; its minutes are returned |
 
 The last four are early access: they work on the accounts Reedapt has released them to and return `NOT_AVAILABLE` on the others. `ask_reedapt` asks before it changes anything unless you say otherwise.
+
+## Reedapt Live, in the online connector
+
+People who connect their Reedapt account to an AI tool (rather than running this package with a key) can also allow Reedapt Live, where it is available to their account. The AI tool can then list, schedule, change and cancel broadcasts, edit a past broadcast's details, read its transcript, make clips and highlights, set chapters, arrange playlists, and read analytics, chat questions and held messages. It asks the person before anything becomes public or is cancelled.
 
 ## The Reedapt Skill
 

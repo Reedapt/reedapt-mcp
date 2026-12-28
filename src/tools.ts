@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Reedapt, { APIError } from "reedapt";
 import { z } from "zod";
+import { ASK_FIRST, WRITTEN_BY_OTHERS, type TwoStep, changes, confirmArg, fromPeople } from "./confirm.js";
 import { VERSION } from "./version.js";
 
 // Long transcripts would flood the calling model's context, so they come back in pages.
@@ -64,11 +65,12 @@ export function makeServer(): McpServer {
  * The tools that work the same on the person's computer and online. `maxWait` is how many seconds one
  * call may wait; `testKeys` is whether the person brought their own key, which can be a test one.
  * With `hold` (milliseconds), a wait looks once and answers a running dub after that long.
+ * `finalFileTool` is whether this server can make a dub's final file itself.
  */
 export function addSharedTools(
   server: McpServer,
   reedapt: () => Reedapt,
-  { maxWait, testKeys, hold }: { maxWait: number; testKeys: boolean; hold?: number },
+  { maxWait, testKeys, hold, finalFileTool }: { maxWait: number; testKeys: boolean; hold?: number; finalFileTool?: boolean },
 ): void {
   server.registerTool(
     "list_languages",
@@ -154,7 +156,7 @@ export function addSharedTools(
     "list_dubs",
     {
       title: "List dubs",
-      description: "The account's API dubs, newest first.",
+      description: "The account's dubs, newest first: those made on the website and those made through the API or a connected app.",
       inputSchema: {
         limit: z.number().int().min(1).max(100).default(20),
         offset: z.number().int().min(0).default(0),
@@ -173,7 +175,15 @@ export function addSharedTools(
       inputSchema: { dub_id: dubId },
       annotations: READS,
     },
-    ({ dub_id }) => run(() => reedapt().dubs.files(dub_id)),
+    ({ dub_id }) =>
+      run(async () => {
+        const files = await reedapt().dubs.files(dub_id);
+        if ((files as { up_to_date?: boolean }).up_to_date !== false) return files;
+        const then = finalFileTool
+          ? "Make the final file first (make_final_file), then ask for the files again."
+          : "Download it in Reedapt, which makes the new file first.";
+        return { note: `The dub was changed since these files were made, so they don't have the changes. ${then}`, ...files };
+      }),
   );
 
   server.registerTool(
@@ -277,11 +287,40 @@ export function addEditingTools(server: McpServer, reedapt: () => Reedapt): void
     ({ run_id, choice }) => run(() => reedapt().runs.answer(run_id, { choice })),
   );
 
+  addLineTools(server, reedapt);
+}
+
+/** The new words for one line, as edit_lines takes them. */
+const lineEdit = z.object({
+  line: z.number().int().min(0).describe("The line number from list_lines."),
+  text: z.string().optional().describe("The new dubbed words."),
+  delivery_style: z.string().optional().describe("How to say it, such as \"warm\" or \"whispered\"."),
+  voice_instructions: z.string().optional().describe("Notes on the voice for this line."),
+});
+
+/** Every line the edits name, with its words as they are and as they would be. */
+async function oldAndNew(reedapt: Reedapt, dubId: string, edits: z.infer<typeof lineEdit>[]) {
+  const { lines } = await reedapt.dubs.lines.list(dubId);
+  return edits.map(({ line, ...change }) => {
+    const old = lines.find((l) => l.line === line);
+    if (!old) throw new Error(`There's no line ${line}; this dub has ${lines.length}.`);
+    const before = old as unknown as Record<string, unknown>;
+    return {
+      line,
+      speaker: old.speaker,
+      old: Object.fromEntries(Object.keys(change).map((name) => [name, before[name] ?? null])),
+      new: change,
+    };
+  });
+}
+
+/** Reading and changing a dub's lines. With `twoStep`, a change is shown old and new before it is made. */
+export function addLineTools(server: Pick<McpServer, "registerTool">, reedapt: () => Reedapt, twoStep?: TwoStep): void {
   server.registerTool(
     "list_lines",
     {
       title: "List a dub's lines",
-      description: `A finished dub's lines by number: timing in milliseconds, speaker, original and dubbed words, and delivery notes. Early access. Returns ${LINES_PAGE} lines at a time; use offset for more. Line numbers are what edit_lines and ask_reedapt refer to.`,
+      description: `A finished dub's lines by number: timing in milliseconds, speaker, original and dubbed words, and delivery notes. Early access. Returns ${LINES_PAGE} lines at a time; use offset for more. Line numbers are what ${twoStep ? "edit_lines and revoice_line" : "edit_lines and ask_reedapt"} refer to.` + (twoStep ? WRITTEN_BY_OTHERS : ""),
       inputSchema: { dub_id: dubId, offset: z.number().int().min(0).default(0) },
       annotations: READS,
     },
@@ -289,12 +328,13 @@ export function addEditingTools(server: McpServer, reedapt: () => Reedapt): void
       run(async () => {
         const all = await reedapt().dubs.lines.list(dub_id);
         const lines = all.lines.slice(offset, offset + LINES_PAGE);
-        return {
+        const found = {
           ...all,
           lines,
           total_lines: all.lines.length,
           next_offset: offset + lines.length < all.lines.length ? offset + lines.length : null,
         };
+        return twoStep ? fromPeople(found) : found;
       }),
   );
 
@@ -303,23 +343,25 @@ export function addEditingTools(server: McpServer, reedapt: () => Reedapt): void
     {
       title: "Edit a dub's lines",
       description:
-        "Changes the dubbed words, delivery style or voice instructions of up to 100 lines. Early access. The changed lines are voiced again in the background and the dub's files update when that is done (status \"revoicing\"). This replaces what is there, so confirm the exact new wording with the person first.",
+        "Changes the dubbed words, delivery style or voice instructions of up to 100 lines. Early access. The changed lines are voiced again in the background and the dub's files update when that is done (status \"revoicing\"). This replaces what is there, so confirm the exact new wording with the person first." +
+        (twoStep ? ASK_FIRST : ""),
       inputSchema: {
         dub_id: dubId,
-        lines: z
-          .array(
-            z.object({
-              line: z.number().int().min(0).describe("The line number from list_lines."),
-              text: z.string().optional().describe("The new dubbed words."),
-              delivery_style: z.string().optional().describe("How to say it, such as \"warm\" or \"whispered\"."),
-              voice_instructions: z.string().optional().describe("Notes on the voice for this line."),
-            }),
-          )
-          .min(1)
-          .max(100),
+        lines: z.array(lineEdit).min(1).max(100),
+        ...(twoStep ? { confirm: confirmArg } : {}),
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      annotations: changes(true, true),
     },
-    ({ dub_id, lines }) => run(() => reedapt().dubs.lines.edit(dub_id, { lines })),
+    ({ dub_id, lines, confirm }) =>
+      run(async () => {
+        const save = () => reedapt().dubs.lines.edit(dub_id, { lines });
+        if (!twoStep) return save();
+        const would = {
+          action: "Replace the words or delivery of lines and voice them again",
+          dub_id,
+          lines: await oldAndNew(reedapt(), dub_id, lines),
+        };
+        return twoStep("edit_lines", would, confirm as string | undefined, save);
+      }),
   );
 }

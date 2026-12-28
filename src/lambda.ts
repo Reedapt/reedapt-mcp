@@ -19,6 +19,10 @@ const handle = makeHandler({
   issuer,
   connectionUrl: env("CONNECTOR_CONNECTION_URL", "https://auth.reedapt.com/api/v1/oauth/connection"),
   apiUrl: env("CONNECTOR_API_URL", "https://api.reedapt.com/v1"),
+  // Production: https://live-api.reedapt.com. Unset, there are no Live tools.
+  liveUrl: process.env.CONNECTOR_LIVE_API_URL || undefined,
+  dubEditing: process.env.CONNECTOR_DUB_EDITING === "true",
+  broadcastDubbing: process.env.CONNECTOR_BROADCAST_DUBBING === "true",
   openaiChallenge: process.env.OPENAI_APPS_CHALLENGE,
 });
 
