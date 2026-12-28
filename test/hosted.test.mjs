@@ -15,6 +15,7 @@ let authDown = false;
 let dubStatus = "processing";
 // A path the fake API answers this way instead: "hang", or an error status.
 let trouble = {};
+let recent = [];
 let api;
 let handle;
 
@@ -40,6 +41,7 @@ before(async () => {
         res.setHeader("retry-after", "60");
         return answer(wrong, { error: { code: wrong === 429 ? "RATE_LIMITED" : "INTERNAL", message: "no", request_id: "req_t" } });
       }
+      if (req.url.startsWith("/v1/dubs?")) return answer(200, { data: recent, has_more: false });
       if (req.url === "/v1/dubs/job_1") return answer(200, { id: "job_1", status: dubStatus });
       const upload = { id: "up_1", filename: "a.mp4", size: 1, status: uploadStatus, part_size: 1, part_count: 1 };
       if (req.method === "POST" && req.url === "/v1/uploads") return answer(202, { ...upload, status: "fetching" });
@@ -70,6 +72,7 @@ beforeEach(() => {
   authDown = false;
   dubStatus = "processing";
   trouble = {};
+  recent = [];
 });
 
 async function connect(token = GOOD) {
@@ -173,6 +176,61 @@ test("a link is fetched and dubbed with the person's own connection", async () =
   assert.deepEqual(started.body, { source_language: "en", target_languages: ["fr-FR"], upload_id: "up_1" });
   assert.equal(started.headers.authorization, `Bearer ${GOOD}`);
   assert.match(started.headers["idempotency-key"], /^connector:/);
+  await client.close();
+});
+
+test("the spoken language is detected unless the person said it", async () => {
+  const client = await connect();
+  const { tools } = await client.listTools();
+  const schema = tools.find((t) => t.name === "dub_media").inputSchema;
+  assert.ok(!schema.required.includes("source_language"));
+  const { source_language: _, ...rest } = dub;
+  const result = await client.callTool({ name: "dub_media", arguments: { ...rest, media_url: "https://example.com/a.mp4" } });
+  assert.ok(!result.isError, result.content[0].text);
+  assert.equal(calls.at(-1).body.source_language, "auto");
+  await client.close();
+});
+
+test("an app is told what Reedapt does before it uses a tool", async () => {
+  const client = await connect();
+  const told = client.getInstructions();
+  assert.match(told, /works out the spoken language/);
+  assert.ok(told.length < 2500, `${told.length} characters`);
+  await client.close();
+});
+
+test("a link without a file name can be given one, and a refusal keeps the file", async () => {
+  const client = await connect();
+  await client.callTool({ name: "dub_media", arguments: { ...dub, media_url: "https://example.com/get?id=1", filename: "talk.mp4" } });
+  assert.deepEqual(calls[0].body, { source_url: "https://example.com/get?id=1", filename: "talk.mp4" });
+  trouble = { "POST /v1/dubs": 429 };
+  const full = await client.callTool({ name: "dub_media", arguments: { ...dub, media_url: "https://example.com/a.mp4" } });
+  assert.ok(full.isError);
+  assert.match(full.content[0].text, /^Error: RATE_LIMITED: no No dub was started.+upload_id "up_1"/);
+  await client.close();
+});
+
+test("the progress card: its page, its data, and older dubs by id", async () => {
+  const client = await connect();
+  const { tools } = await client.listTools();
+  const { ui } = tools.find((t) => t.name === "show_dub_progress")._meta;
+  const { contents } = await client.readResource({ uri: ui.resourceUri });
+  assert.equal(contents[0].mimeType, "text/html;profile=mcp-app");
+  assert.doesNotMatch(contents[0].text, /https?:\/\//);
+  recent = [{ id: "job_2", name: "a.mp4", target_language: "fr", status: "completed", progress: 100, metadata: { note: "private" } }];
+  const result = await client.callTool({ name: "show_dub_progress", arguments: { dub_ids: ["job_2", "job_1", "job_2"] } });
+  assert.deepEqual(result.structuredContent.dubs.map((d) => [d.id, d.status]), [["job_2", "completed"], ["job_1", "processing"]]);
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+  await client.close();
+});
+
+test("a dub that failed isn't cancelled, which would delete it", async () => {
+  dubStatus = "failed";
+  const client = await connect();
+  const result = await client.callTool({ name: "cancel_dub", arguments: { dub_id: "job_1" } });
+  assert.ok(result.isError);
+  assert.ok(!calls.some((c) => c.method === "POST"));
   await client.close();
 });
 

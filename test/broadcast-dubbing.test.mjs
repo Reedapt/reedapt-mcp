@@ -18,7 +18,7 @@ fake(() => ({
   "GET /usage": { key_mode: "live", minutes_remaining: 100, unlimited: false },
 }));
 
-const on = () => make({ broadcastDubbing: true });
+const on = (extra) => make({ broadcastDubbing: true, ...extra });
 const client = () => connect(ALL, on());
 const args = { broadcast_id: "b1", target_languages: ["fr", "es", "fr"] };
 
@@ -46,7 +46,7 @@ test("shown with its length and minutes first, then dubbed", async () => {
   assert.equal(result.dubs[0].id, "job_u");
   assert.deepEqual(sent.map((c) => [c.path, c.body]), [
     ["/uploads", { source_session_id: "b1" }],
-    ["/dubs", { source_language: "en", target_languages: ["es", "fr"], upload_id: "job_u" }],
+    ["/dubs", { source_language: "auto", target_languages: ["es", "fr"], upload_id: "job_u" }],
   ]);
 });
 
@@ -66,6 +66,14 @@ test("the same confirmation sent twice asks with the same keys, so nothing is du
   }
 });
 
+test("the spoken language is Live's only when the broadcast was interpreted, and the person's when they say it", async () => {
+  const spoken = async (extra) => (await use(await client(), "dub_broadcast", { ...args, ...extra })).value.would.spoken_language;
+  assert.equal(await spoken(), "Detected by Reedapt");
+  assert.equal(await spoken({ source_language: "fr" }), "fr");
+  seen.data["GET /me/sessions"] = { sessions: [{ ...broadcast, languages: ["es"], original_language: "pt" }] };
+  assert.equal(await spoken(), "pt");
+});
+
 test("a recording still being copied starts no dub yet", async () => {
   seen.answers["POST /uploads"] = [202, { id: "job_u", status: "fetching" }];
   seen.data["GET /uploads/job_u"] = { ...upload, status: "fetching" };
@@ -78,7 +86,7 @@ test("a recording still being copied starts no dub yet", async () => {
 
 test("a highlight is dubbed from its own recording", async () => {
   seen.answers["POST /uploads"] = [202, { id: "job_u", status: "fetching" }];
-  const { would, sent } = await twoSteps(await client(), "dub_broadcast", { ...args, highlight_id: "h1" });
+  const { would, sent } = await twoSteps(await connect(ALL, on({ liveExtras: ["highlights"] })), "dub_broadcast", { ...args, highlight_id: "h1" });
   assert.deepEqual([would.title, would.length_minutes], ["Best bit", 1.5]);
   assert.deepEqual(sent[0].body, { source_session_id: "h1" });
 });

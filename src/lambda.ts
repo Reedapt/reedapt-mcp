@@ -1,5 +1,6 @@
 // Runs the online connector on AWS Lambda behind the load balancer.
 import { makeHandler } from "./hosted.js";
+import { isLiveExtra } from "./live.js";
 
 interface LoadBalancerEvent {
   httpMethod: string;
@@ -23,6 +24,8 @@ const handle = makeHandler({
   liveUrl: process.env.CONNECTOR_LIVE_API_URL || undefined,
   dubEditing: process.env.CONNECTOR_DUB_EDITING === "true",
   broadcastDubbing: process.env.CONNECTOR_BROADCAST_DUBBING === "true",
+  // Such as "highlights,questions,traffic", as each is released to everyone.
+  liveExtras: (process.env.CONNECTOR_LIVE_EXTRAS || "").split(",").filter(isLiveExtra),
   openaiChallenge: process.env.OPENAI_APPS_CHALLENGE,
 });
 

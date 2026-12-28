@@ -30,7 +30,7 @@ const client = () => connect(ALL, on());
 test("switched off, the tools are exactly today's", async () => {
   const off = await names(key("d"));
   assert.deepEqual(off, [
-    "dub_media", "list_languages", "get_usage", "get_dub", "wait_for_dub", "list_dubs", "get_dub_files",
+    "dub_media", "show_dub_progress", "list_languages", "get_usage", "get_dub", "wait_for_dub", "list_dubs", "get_dub_files",
     "get_transcript", "get_subtitles", "get_quality", "cancel_dub",
   ]);
   const res = await rpc(make(), key("l"), "tools/call", { name: "get_speakers", arguments: { dub_id: "job_1" } });

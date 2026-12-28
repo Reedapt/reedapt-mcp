@@ -28,24 +28,49 @@ export async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
 
 export const READS = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 
+/** What an AI app is told about Reedapt, online, before it uses any tool. */
+export const INSTRUCTIONS = `Reedapt dubs video and audio into other languages, and runs live broadcasts on Reedapt Live.
+
+Before a dub, ask only for what is missing: which languages to dub into, and whether the person owns the recording or may dub it. Ask both in one message. Reedapt works out the spoken language, the speakers and their voices by itself.
+
+Files: a direct download link, or a file your app can pass to the tool. Links to YouTube, Google Drive and other pages that play a video don't work. For those, or a file you can't pass, send the person to https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.
+
+A dub uses one minute of the plan per minute of video, per language. Failed and cancelled dubs give theirs back. Don't guess prices or how long a dub will take; plans are at https://reedapt.com/pricing.
+
+Not possible from here: changing lip movement, dubbing with the person's own subtitle file (they can add one at https://dub.reedapt.com/upload), subtitles without a dub, deleting a finished dub, starting or ending a broadcast, billing and team members. For those, point to https://dub.reedapt.com or https://reedapt.live/studio.
+
+If a tool is missing, the person may not have allowed it when they connected Reedapt. They can disconnect and connect again to choose. NOT_AVAILABLE means the account doesn't have that feature yet: say so and don't retry.
+
+Use only links and ids that the tools return. Never make one up.`;
+
 /** What the person says about a dub, the same for a local file and a link. */
 export const dubOptions = {
-  source_language: z.string().min(2).describe("The language spoken in the original, as a code such as en, fr or yo."),
+  source_language: z
+    .string()
+    .min(2)
+    .default("auto")
+    .describe(
+      "The language spoken in the original, as a code such as en, fr or yo. Reedapt detects it, so don't ask the person: leave it out unless they said which it is.",
+    ),
   target_languages: z
     .array(z.string().min(2))
     .min(1)
-    .describe("Codes from list_languages, such as [\"fr-FR\", \"es-ES\"]."),
+    .describe("Codes from list_languages, such as [\"fr\", \"es\"]. There is one version of each language: no regional accents to choose, so don't ask which."),
   voice_cloning: z
     .boolean()
     .optional()
-    .describe("Keep each speaker's own voice. Leave out for the account's default."),
+    .describe("Dub in each speaker's own voice where possible. It is on unless you send false, which gives them standard voices. Don't ask about it."),
   num_speakers: z
     .number()
     .int()
     .min(1)
-    .max(20)
+    .max(10)
     .optional()
-    .describe("How many people speak, if known. Leave out to detect it."),
+    .describe("Exactly how many people speak, only if the person said so. Reedapt works it out, so don't ask."),
+  media_category: z
+    .enum(["narration", "audiobook", "sermon", "film_tv", "youtube_social", "educational", "corporate", "gaming", "other"])
+    .optional()
+    .describe("What the recording is, if you can tell from what the person said. Narration, audiobook and sermon get a steadier delivery. Don't ask."),
   instructions: z
     .string()
     .max(2000)
@@ -57,8 +82,8 @@ export const dubOptions = {
 
 const dubId = z.string().min(1).describe("The dub's id, from the tool that started it or list_dubs.");
 
-export function makeServer(): McpServer {
-  return new McpServer({ name: "reedapt", title: "Reedapt", version: VERSION });
+export function makeServer(instructions?: string): McpServer {
+  return new McpServer({ name: "reedapt", title: "Reedapt", version: VERSION }, { instructions });
 }
 
 /**
@@ -76,7 +101,7 @@ export function addSharedTools(
     "list_languages",
     {
       title: "List languages",
-      description: "The language codes Reedapt can dub into right now, on this account's plan.",
+      description: "The languages this account can dub into right now. A language that isn't listed can't be dubbed into today, so say so instead of trying it. This is about the dub, not the original: the original can be in other languages too.",
       annotations: READS,
     },
     () => run(() => reedapt().languages.list()),
@@ -105,7 +130,7 @@ export function addSharedTools(
     "get_dub",
     {
       title: "Get a dub",
-      description: "A dub's status (queued, processing, completed or failed), its stage and progress, and the error if it failed.",
+      description: "A dub's status (queued, processing, completed or failed), its stage and progress, the language it heard, and why it failed if it did. A dub that failed gives its minutes back; to try again, send the link or file again.",
       inputSchema: { dub_id: dubId },
       annotations: READS,
     },
@@ -156,7 +181,7 @@ export function addSharedTools(
     "list_dubs",
     {
       title: "List dubs",
-      description: "The account's dubs, newest first: those made on the website and those made through the API or a connected app.",
+      description: "The account's dubs, newest first: those made on the website and those made through the API or a connected app. Match the one the person means by its name, language and date, and check with them if two could fit. `url` opens it in Reedapt.",
       inputSchema: {
         limit: z.number().int().min(1).max(100).default(20),
         offset: z.number().int().min(0).default(0),
@@ -171,7 +196,7 @@ export function addSharedTools(
     {
       title: "Get a dub's files",
       description:
-        "Download links for a completed dub: the dubbed video or audio, a WAV of the dubbed audio, and the separate voice and background tracks. Links expire at `expires_at`.",
+        "Download links for a completed dub: the dubbed video, or for an audio file the dubbed audio and its separate tracks. The links stop working at `expires_at`; call again for new ones. The dub itself is deleted 30 days after it finishes (`deleted_at` on the dub), so remind the person to download it.",
       inputSchema: { dub_id: dubId },
       annotations: READS,
     },
@@ -242,12 +267,16 @@ export function addSharedTools(
     "cancel_dub",
     {
       title: "Cancel a dub",
-      description: "Stops a dub that hasn't finished. Its reserved minutes are returned. This can't be undone.",
+      description: "Stops a dub that is still running or waiting, and deletes it. Its minutes are returned. This can't be undone, so check with the person first.",
       inputSchema: { dub_id: dubId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     ({ dub_id }) =>
       run(async () => {
+        // Cancelling also deletes, and a failed dub's original is what Reedapt can start again from.
+        if ((await reedapt().dubs.retrieve(dub_id)).status === "failed") {
+          throw new Error("This dub has already stopped, and its minutes were returned. There is nothing to cancel.");
+        }
         await reedapt().dubs.cancel(dub_id);
         return { cancelled: dub_id };
       }),
@@ -292,8 +321,8 @@ export function addEditingTools(server: McpServer, reedapt: () => Reedapt): void
 
 /** The new words for one line, as edit_lines takes them. */
 const lineEdit = z.object({
-  line: z.number().int().min(0).describe("The line number from list_lines."),
-  text: z.string().optional().describe("The new dubbed words."),
+  line: z.number().int().min(1).describe("The line number from list_lines."),
+  text: z.string().optional().describe("The new dubbed words. The subtitles use them too, so a name spelled the way it sounds shows that way there."),
   delivery_style: z.string().optional().describe("How to say it, such as \"warm\" or \"whispered\"."),
   voice_instructions: z.string().optional().describe("Notes on the voice for this line."),
 });
@@ -320,7 +349,7 @@ export function addLineTools(server: Pick<McpServer, "registerTool">, reedapt: (
     "list_lines",
     {
       title: "List a dub's lines",
-      description: `A finished dub's lines by number: timing in milliseconds, speaker, original and dubbed words, and delivery notes. Early access. Returns ${LINES_PAGE} lines at a time; use offset for more. Line numbers are what ${twoStep ? "edit_lines and revoice_line" : "edit_lines and ask_reedapt"} refer to.` + (twoStep ? WRITTEN_BY_OTHERS : ""),
+      description: `A finished dub's lines by number: timing in milliseconds, speaker, original and dubbed words, and delivery notes. Returns ${LINES_PAGE} lines at a time; use offset for more. Line numbers are what ${twoStep ? "edit_lines and revoice_line" : "edit_lines and ask_reedapt"} refer to.` + (twoStep ? WRITTEN_BY_OTHERS : ""),
       inputSchema: { dub_id: dubId, offset: z.number().int().min(0).default(0) },
       annotations: READS,
     },
@@ -343,7 +372,7 @@ export function addLineTools(server: Pick<McpServer, "registerTool">, reedapt: (
     {
       title: "Edit a dub's lines",
       description:
-        "Changes the dubbed words, delivery style or voice instructions of up to 100 lines. Early access. The changed lines are voiced again in the background and the dub's files update when that is done (status \"revoicing\"). This replaces what is there, so confirm the exact new wording with the person first." +
+        "Changes the dubbed words, delivery style or voice instructions of up to 100 lines. The changed lines are voiced again in the background and the dub's files update when that is done (status \"revoicing\"). This replaces what is there, so confirm the exact new wording with the person first." +
         (twoStep ? ASK_FIRST : ""),
       inputSchema: {
         dub_id: dubId,
