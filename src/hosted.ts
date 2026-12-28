@@ -7,6 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Reedapt, { APIError } from "reedapt";
 import { z } from "zod";
 import { type Register, type TwoStep, twoStepFor } from "./confirm.js";
+import { addDubEditingTools } from "./dub-editing.js";
 import { LiveApi } from "./live-api.js";
 import { addLiveTools } from "./live.js";
 import { addSharedTools, dubOptions, makeServer, run } from "./tools.js";
@@ -22,6 +23,8 @@ export interface HostedConfig {
   apiUrl: string;
   /** Reedapt Live's API. Without it there are no Live tools. */
   liveUrl?: string;
+  /** Offers the tools that change a finished dub. */
+  dubEditing?: boolean;
   /** OpenAI's proof that we own the domain, while a submission is under review. */
   openaiChallenge?: string;
   /** Milliseconds to wait for a download before handing back. */
@@ -212,6 +215,7 @@ export function makeHandler(config: HostedConfig): Handler {
     dubbing: namesOf((server) => {
       addDubTool(server as McpServer, never, 0, 0);
       addSharedTools(server as McpServer, never, { maxWait: MAX_WAIT_SECONDS, testKeys: false });
+      if (config.dubEditing) addDubEditingTools(server, never, unasked);
     }),
     live: config.liveUrl ? namesOf((server) => addLiveTools(server, never, unasked)) : [],
   };
@@ -342,7 +346,13 @@ export function makeHandler(config: HostedConfig): Handler {
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
       addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM);
-      addSharedTools(server, () => client, { maxWait: MAX_WAIT_SECONDS, testKeys: false, hold: config.waitHold ?? WAIT_HOLD });
+      addSharedTools(server, () => client, {
+        maxWait: MAX_WAIT_SECONDS,
+        testKeys: false,
+        hold: config.waitHold ?? WAIT_HOLD,
+        finalFileTool: config.dubEditing,
+      });
+      if (config.dubEditing) addDubEditingTools(server, () => client, twoStep);
     }
     if (config.liveUrl && scopes.includes("live")) {
       const api = new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`);
