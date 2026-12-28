@@ -116,6 +116,33 @@ test("scheduling is previewed, then done", async () => {
   ]);
 });
 
+test("a broadcast is scheduled with its own languages", async () => {
+  seen.data["GET /me/scheduled-content"] = { items: [] };
+  const args = { title: "Sunday", starts_at: "2031-01-05T09:00:00Z", spoken_language: "en", interpret_into: ["fr", "es"] };
+  const { would, sent } = await twoSteps(await connect(), "schedule_broadcast", args);
+  assert.deepEqual(would.interpretation, { from: "en", to: ["fr", "es"] });
+  assert.match(would.interpretation_note, /streaming software/);
+  assert.deepEqual(sent.map((c) => c.body.interpretation), [{ from: "en", to: ["fr", "es"] }]);
+});
+
+test("languages can be changed on their own, or turned off", async () => {
+  const chosen = { schedule: { ...schedule, interpretation: { from: "en", to: ["fr"] } } };
+  seen.data["GET /me/scheduled-content/s1"] = chosen;
+  const more = await twoSteps(await connect(), "change_scheduled_broadcast", { schedule_id: "s1", interpret_into: ["fr", "de"] });
+  assert.deepEqual(more.would.from.interpretation, { from: "en", to: ["fr"] });
+  assert.deepEqual(more.sent.map((c) => c.body), [{ interpretation: { from: "en", to: ["fr", "de"] } }]);
+  seen.calls = [];
+  seen.data["GET /me/scheduled-content/s1"] = chosen;
+  const off = await twoSteps(await connect(), "change_scheduled_broadcast", { schedule_id: "s1", interpret_into: [] });
+  assert.deepEqual(off.sent.map((c) => c.body), [{ interpretation: { from: "en", to: [] } }]);
+});
+
+test("languages without the spoken one are asked for, and nothing is sent", async () => {
+  const { value, text } = await use(await connect(), "change_scheduled_broadcast", { schedule_id: "s1", interpret_into: ["fr"] });
+  assert.match(text ?? JSON.stringify(value), /spoken_language/);
+  assert.deepEqual(writes(), []);
+});
+
 test("a confirmed schedule sent again announces nothing new", async () => {
   const client = await connect();
   const args = { title: "Sunday", starts_at: "2031-01-05T09:00:00Z" };

@@ -8,7 +8,7 @@ import { READS, run } from "./tools.js";
 const TRANSCRIPT_PAGE = 200;
 const LIST_PAGE = 20;
 
-const SCHEDULE = ["id", "kind", "title", "description", "scheduled_at", "status", "session_id", "started_at", "ended_at", "failure_code"] as const;
+const SCHEDULE = ["id", "kind", "title", "description", "scheduled_at", "status", "session_id", "started_at", "ended_at", "failure_code", "interpretation"] as const;
 const BROADCAST = [
   "id", "title", "description", "status", "listed", "kind", "languages", "original_language", "started_at",
   "ended_at", "created_at", "recording_status", "views", "likes", "comments", "held_for_review",
@@ -25,6 +25,25 @@ const description = z.string().trim().max(5000);
 const offset = z.number().int().min(0).default(0);
 const limit = z.number().int().min(1).max(100).default(LIST_PAGE);
 const ms = z.number().int().min(0);
+
+/** The languages Live hears and speaks. Live has the final word. */
+const language = z.enum(["ar", "de", "en", "es", "fr", "it", "ja", "ko", "pt", "ru", "zh"]);
+const spoken = language.describe("The language spoken in the broadcast. Needed when interpret_into is given.");
+const into = z
+  .array(language)
+  .max(10)
+  .describe("Languages to interpret it into live, as many as the plan allows. An empty list airs the original alone. Leave out to follow the person's own interpretation settings.");
+const WHERE_LANGUAGES_APPLY =
+  "Used when the person's streaming software starts the broadcast. If they start it in Reedapt, they choose the languages there.";
+
+/** The languages as Live takes them, or undefined to leave them as they are. */
+function interpretation(from: string | undefined, to: string[] | undefined, now?: { from: string; to: string[] }) {
+  if (from === undefined && to === undefined) return undefined;
+  const chosen = { from: from ?? now?.from, to: to ?? now?.to };
+  if (!chosen.from) throw new Error("Say which language is spoken in the broadcast (spoken_language).");
+  if (!chosen.to) throw new Error("Say which languages to interpret into (interpret_into).");
+  return chosen;
+}
 
 const path = (id: string) => `/me/scheduled-content/${id}`;
 
@@ -77,7 +96,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     "get_scheduled_broadcast",
     {
       title: "Get a scheduled broadcast",
-      description: "One scheduled broadcast: title, description, start time and status." + WRITTEN_BY_OTHERS,
+      description: "One scheduled broadcast: title, description, start time, status and, if chosen, its interpretation languages." + WRITTEN_BY_OTHERS,
       inputSchema: { schedule_id: scheduleId },
       annotations: READS,
     },
@@ -91,14 +110,30 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
       description:
         "Announces a live broadcast on Reedapt Live for a date and time. It is public at once. The person goes live themselves from Reedapt or their streaming software." +
         ASK_FIRST,
-      inputSchema: { title, description: description.optional(), starts_at: when, confirm: confirmArg },
+      inputSchema: {
+        title,
+        description: description.optional(),
+        starts_at: when,
+        spoken_language: spoken.optional(),
+        interpret_into: into.optional(),
+        confirm: confirmArg,
+      },
       annotations: changes(false, false),
     },
-    ({ title, description = "", starts_at, confirm }) =>
+    ({ title, description = "", starts_at, spoken_language, interpret_into, confirm }) =>
       run(async () => {
         const api = live();
         const at = future(starts_at);
-        const would = { action: "Schedule a live broadcast", title, description, starts_at: at, visibility: PUBLIC, emails: REMINDERS };
+        const languages = interpretation(spoken_language, interpret_into);
+        const would = {
+          action: "Schedule a live broadcast",
+          title,
+          description,
+          starts_at: at,
+          ...(languages && { interpretation: languages, interpretation_note: WHERE_LANGUAGES_APPLY }),
+          visibility: PUBLIC,
+          emails: REMINDERS,
+        };
         return twoStep("schedule_broadcast", would, confirm, async () => {
           // The same confirmation sent twice announces one broadcast.
           const upcoming = await api.get("/me/scheduled-content", { status: "upcoming", limit: 100 });
@@ -106,7 +141,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
             (s: any) => s.kind === "live" && s.status === "scheduled" && s.title === title && Date.parse(s.scheduled_at) === Date.parse(at),
           );
           if (same) return { done: true, already_scheduled: true, broadcast: pick(same, SCHEDULE) };
-          const made = await api.send("POST", "/me/scheduled-live", { title, description, scheduled_at: at });
+          const made = await api.send("POST", "/me/scheduled-live", { title, description, scheduled_at: at, interpretation: languages });
           return { done: true, broadcast: pick(made, SCHEDULE) };
         });
       }),
@@ -116,33 +151,36 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     "change_scheduled_broadcast",
     {
       title: "Change a scheduled broadcast",
-      description: "Changes the title, description or start time of a live broadcast that hasn't started. It is public, so people see the change." + ASK_FIRST,
+      description: "Changes the title, description, start time or interpretation languages of a live broadcast that hasn't started. It is public, so people see the change." + ASK_FIRST,
       inputSchema: {
         schedule_id: scheduleId,
         title: title.optional(),
         description: description.optional(),
         starts_at: when.optional(),
+        spoken_language: spoken.optional(),
+        interpret_into: into.optional(),
         confirm: confirmArg,
       },
       annotations: changes(true, true),
     },
-    ({ schedule_id, title, description, starts_at, confirm }) =>
+    ({ schedule_id, title, description, starts_at, spoken_language, interpret_into, confirm }) =>
       run(async () => {
         const api = live();
-        const change = {
-          title,
-          description,
-          scheduled_at: starts_at === undefined ? undefined : future(starts_at),
-        };
-        if (Object.values(change).every((v) => v === undefined)) throw new Error("Say what to change: title, description or starts_at.");
+        if ([title, description, starts_at, spoken_language, interpret_into].every((v) => v === undefined)) {
+          throw new Error("Say what to change: title, description, starts_at or the languages.");
+        }
+        const scheduled_at = starts_at === undefined ? undefined : future(starts_at);
         const now = await upcomingLive(api, schedule_id);
         if (now.status === "cancelled") throw new Error("That broadcast was cancelled.");
+        const languages = interpretation(spoken_language, interpret_into, now.interpretation);
+        const change = { title, description, scheduled_at, interpretation: languages };
         const would = {
           action: "Change a scheduled broadcast",
           broadcast: now.title,
           schedule_id,
-          from: { title: now.title, description: now.description ?? "", starts_at: now.scheduled_at },
-          to: JSON.parse(JSON.stringify({ title, description, starts_at: change.scheduled_at })),
+          from: { title: now.title, description: now.description ?? "", starts_at: now.scheduled_at, interpretation: now.interpretation },
+          to: JSON.parse(JSON.stringify({ title, description, starts_at: scheduled_at, interpretation: languages })),
+          ...(languages && { interpretation_note: WHERE_LANGUAGES_APPLY }),
           visibility: PUBLIC,
           emails: starts_at === undefined ? "No email is sent for this change." : REMINDERS,
         };

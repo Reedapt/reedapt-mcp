@@ -17,6 +17,11 @@ const REFUSALS: Record<string, string> = {
   schedule_live: "That broadcast is live now. End it from Reedapt.",
   schedule_ended: "That broadcast has already ended.",
   schedule_not_editable: "That broadcast can't be changed any more.",
+  interpretation_language: "Live interpretation doesn't support one of those languages.",
+  interpretation_targets: "That is too many languages to interpret into. Choose fewer.",
+  interpretation_closed: "Live interpretation isn't available on this account right now. Leave the languages out.",
+  plan_languages: "That's more languages than this account's plan interprets into. Choose fewer.",
+  too_many_requests: "Too many requests. Wait a minute, then try again.",
 };
 
 export const NOT_RELEASED = REFUSALS.not_released;
