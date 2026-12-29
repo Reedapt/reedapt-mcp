@@ -382,3 +382,20 @@ test("a dub isn't started without time left to hear the answer", async () => {
   assert.equal(JSON.parse(result.content[0].text).status, "fetching_file");
   assert.ok(!calls.some((c) => c.path === "/v1/dubs"));
 });
+
+test("sends a person with a browser to the page, and a tool to sign in", async () => {
+  const get = (h, path, headers) => h(new Request(`https://mcp.example.com${path}`, { headers }));
+  const browser = { accept: "text/html,application/xhtml+xml,*/*;q=0.8" };
+  const withPage = makeHandler({ resource: "https://mcp.example.com/mcp", issuer: "https://auth.example.com", connectionUrl: "http://127.0.0.1:9/no", apiUrl: "http://127.0.0.1:9/v1", page: "https://example.com/apps" });
+  for (const path of ["/", "/mcp"]) {
+    const res = await get(withPage, path, browser);
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get("location"), "https://example.com/apps");
+  }
+  assert.equal((await get(withPage, "/mcp", { accept: "text/event-stream" })).status, 401);
+  assert.equal((await get(withPage, "/mcp", { accept: "*/*" })).status, 401);
+  assert.equal((await get(withPage, "/other", browser)).status, 404);
+  // Without a page, as it was.
+  assert.equal((await get(handle, "/", browser)).status, 404);
+  assert.equal((await get(handle, "/mcp", browser)).status, 401);
+});
