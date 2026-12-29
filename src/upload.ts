@@ -47,7 +47,7 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
     {
       title: "Upload from this device",
       description:
-        "Shows a box in the chat where the person chooses a video or audio file from their computer or phone. The dub starts by itself once the file is uploaded, and the box then shows its progress. Use it when the file is on their device, or they attached one you can't pass to dub_media. Settle the languages and the permission first, and check get_usage: a dub uses one minute of the plan per minute of video, per language. Call it once per file.",
+        "Shows a box in the chat where the person chooses a video or audio file from their computer or phone. The dub starts by itself once the file is uploaded, and the box then shows its progress. Use it whenever the file is on their device and not in the chat yet, instead of asking them to attach it, or when they attached one you can't pass to dub_media. Settle the languages and the permission first, and check get_usage: a dub uses one minute of the plan per minute of video, per language. Call it once per file.",
       inputSchema: {
         ...dubOptions,
         has_permission: z

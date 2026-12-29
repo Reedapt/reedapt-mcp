@@ -29,6 +29,7 @@ test("the box is offered only where storage is named, and only for dubbing", asy
 test("the app is told about the box, and the card's own tools are kept from it", async () => {
   const client = await open();
   assert.match(client.getInstructions(), /upload_from_device/);
+  assert.match(client.getInstructions(), /Don't ask them to attach the file/);
   assert.doesNotMatch((await connect()).getInstructions(), /upload_from_device/);
   const { tools } = await client.listTools();
   for (const name of ["start_card_upload", "sign_card_upload", "finish_card_upload", "find_card_dubs"]) {

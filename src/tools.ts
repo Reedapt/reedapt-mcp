@@ -98,7 +98,7 @@ const PAGES = (drive?: boolean) =>
 export const instructionsFor = ({ drive, box }: FileWays): string => INSTRUCTIONS.replace(
   FILES,
   () => !box ? `Files: a direct download link, or a file your app can pass to the tool. ${PAGES(drive)}. For those, or a file you can't pass, send the person to https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.` :
-  `Files: a file your app can pass to dub_media, or a direct download link. If the video is on the person's device, or they attached one you can't pass, call upload_from_device: it shows an upload box in the chat. ${PAGES(drive)}: ask for the original file and use upload_from_device. If no box appears, the person can upload at https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.`,
+  `Files: if the video is on the person's device and not in the chat yet, call upload_from_device: it shows an upload box in the chat. Don't ask them to attach the file. If they already attached one your app can pass, or gave a direct download link, use dub_media. If they attached one you can't pass, use upload_from_device. ${PAGES(drive)}: ask for the original file and use upload_from_device. If no box appears, the person can upload at https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.`,
 );
 
 /** What the person says about a dub, the same for a local file and a link. */

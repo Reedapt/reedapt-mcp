@@ -135,7 +135,7 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: num
           .describe("With media_url, only if the link doesn't end in the file's name: a name with the right ending, such as talk.mp4."),
         file: attachedFile
           .optional()
-          .describe("A file attached to the chat, which only some apps can pass. Never make up its fields. If you can't pass it, call upload_from_device if you have it; otherwise ask for a direct link or an upload at https://dub.reedapt.com/upload."),
+          .describe("A file the person already attached to the chat, which only some apps can pass. Never make up its fields. If nothing is attached, or you can't pass it, call upload_from_device if you have it; otherwise ask for a direct link or an upload at https://dub.reedapt.com/upload."),
         upload_id: z.string().optional().describe("From an earlier call that was still fetching the file."),
         ...dubOptions,
         has_permission: z
