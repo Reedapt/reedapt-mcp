@@ -44,6 +44,7 @@ test("languages, minutes and permission are checked before the box appears", asy
   const client = await open();
   const shown = await tool(client, "upload_from_device", { target_languages: ["fr"], has_permission: true });
   assert.deepEqual(shown.structuredContent.upload.options, options);
+  assert.equal(JSON.parse(shown.content[0].text).upload_page, "https://dub.reedapt.com/upload?into=fr");
   assert.ok((await tool(client, "upload_from_device", { target_languages: ["fr"], has_permission: false })).isError);
   assert.match((await tool(client, "upload_from_device", { target_languages: ["fr", "sw"], has_permission: true })).content[0].text, /can't dub into sw/);
   seen.data["GET /usage"] = { unlimited: false, minutes_remaining: 0 };
