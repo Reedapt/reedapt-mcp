@@ -10,8 +10,8 @@ import { READS, dubOptions, run } from "./tools.js";
 import { UPLOAD_CARD } from "./upload-card.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
-export const UPLOAD_URI = "ui://reedapt/upload-2.html";
-const OLD_UPLOAD_URIS = ["ui://reedapt/upload-1.html"];
+export const UPLOAD_URI = "ui://reedapt/upload-3.html";
+const OLD_UPLOAD_URIS = ["ui://reedapt/upload-2.html", "ui://reedapt/upload-1.html"];
 const UPLOAD_PAGE = "https://dub.reedapt.com/upload";
 // On a dub, which box it came from.
 const BOX = "upload_box";

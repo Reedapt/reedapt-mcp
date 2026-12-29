@@ -254,7 +254,7 @@ export function addSharedTools(
     {
       title: "Get a dub's files",
       description:
-        "Download links for a completed dub: the dubbed video, or for an audio file the dubbed audio and its separate tracks. The links stop working at `expires_at`; call again for new ones. The dub itself is deleted 30 days after it finishes (`deleted_at` on the dub), so remind the person to download it.",
+        "Download links for a completed dub: the dubbed video, or for an audio file the dubbed audio and its separate tracks. Give the person `open_url` where a file has one, otherwise `url`. The links stop working at `expires_at`; call again for new ones. The dub itself is deleted 30 days after it finishes (`deleted_at` on the dub), so remind the person to download it.",
       inputSchema: { dub_id: dubId },
       annotations: READS,
     },
