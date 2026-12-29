@@ -72,3 +72,42 @@ test("a box finds only its own dubs", async () => {
   const found = await tool(await open(), "find_card_dubs", { box: BOX });
   assert.deepEqual(found.structuredContent.dubs.map((d) => d.id), ["job_1"]);
 });
+
+test("a lost answer to the last step finds the dubs it started", async () => {
+  seen.answers["POST /dubs"] = [409, { error: { code: "UPLOAD_USED", message: "This upload was already dubbed." } }];
+  const args = { upload_id: "job_1", parts: [{ part_number: 1, etag: '"a"' }], box: BOX, options };
+  assert.equal((await tool(await open(), "finish_card_upload", args)).structuredContent.dubs[0].id, "job_1");
+  const other = await tool(await open(), "finish_card_upload", { ...args, box: "3f1c1a52-7f0b-4d64-9a55-0d6f0a2f7b12" });
+  assert.ok(other.isError);
+});
+
+test("a refusal comes in plain words, with what to do and whether to try again", async () => {
+  const say = async (status, code, message) => {
+    seen.answers["POST /uploads"] = [status, { error: { code, message } }];
+    const answer = await tool(await open(), "start_card_upload", { filename: "a.mp4", size: 20 });
+    assert.ok(answer.isError);
+    return JSON.parse(answer.content[0].text);
+  };
+  const big = await say(413, "FILE_TOO_LARGE", "This file is bigger than your plan allows (1 GB).");
+  assert.equal(big.message, "This file is bigger than your plan allows (1 GB).");
+  assert.equal(big.try_again, false);
+  assert.match(big.what_to_do, /smaller copy/);
+  const broken = await say(500, "INTERNAL", "Something went wrong on our side. Please try again.");
+  assert.equal(broken.try_again, true);
+  assert.match(broken.what_to_do, /Wait a minute/);
+});
+
+test("Google Drive links are offered only where Reedapt can fetch them", async () => {
+  const told = async (extra) => {
+    const client = await connect(key("d"), make(extra));
+    const { tools } = await client.listTools();
+    return client.getInstructions() + tools.find((t) => t.name === "dub_media").inputSchema.properties.media_url.description;
+  };
+  assert.match(await told({}), /YouTube, Google Drive and other pages/);
+  for (const extra of [{ driveLinks: true }, { driveLinks: true, uploadOrigins: ORIGINS }]) {
+    const text = await told(extra);
+    assert.match(text, /Anyone with the link/);
+    assert.match(text, /Dropbox or Google Drive link/);
+    assert.doesNotMatch(text, /YouTube, Google Drive/);
+  }
+});

@@ -7,7 +7,7 @@ import { ASK_FIRST, type Register, type TwoStep, changes, confirmArg } from "./c
 import { call } from "./dub-editing.js";
 import { LiveApi, id } from "./live-api.js";
 import { FOLLOW } from "./progress.js";
-import { dubOptions, run } from "./tools.js";
+import { dubOptions, run, wordsOf } from "./tools.js";
 
 const POLL = 3_000;
 
@@ -138,7 +138,7 @@ export function addBroadcastDubTool(
             } catch (err) {
               if (err instanceof APIError && err.status < 500) throw plain(err);
               throw new Error(
-                `The dubs may or may not have started (${err instanceof Error ? err.message : err}). Call this again with the same arguments and confirm: it won't start them twice.`,
+                `The dubs may or may not have started (${wordsOf(err)}). Call this again with the same arguments and confirm: it won't start them twice.`,
               );
             }
           },

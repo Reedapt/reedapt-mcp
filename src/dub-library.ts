@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ASK_FIRST, type Register, type TwoStep, WRITTEN_BY_OTHERS, changes, confirmArg, fromPeople } from "./confirm.js";
 import { call } from "./dub-editing.js";
 import { FOLLOW } from "./progress.js";
-import { READS, run } from "./tools.js";
+import { READS, run, wordsOf } from "./tools.js";
 
 const id = (what: string) => z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "Not an id.").describe(what);
 const dubId = id("The dub's id, from the tool that started it or list_dubs.");
@@ -149,7 +149,7 @@ export function addDubLibraryTools(server: Register, reedapt: () => Reedapt, two
               return { ...(await call(reedapt(), "POST", `/dubs/${dub_id}/retry`)), next: FOLLOW };
             } catch (err) {
               if (err instanceof APIError && err.status < 500) throw err;
-              throw new Error(`The dub may or may not have started again (${err instanceof Error ? err.message : err}). Check it with get_dub before trying again.`);
+              throw new Error(`The dub may or may not have started again (${wordsOf(err)}). Check it with get_dub before trying again.`);
             }
           },
           left,

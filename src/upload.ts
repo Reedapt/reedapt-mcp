@@ -1,6 +1,7 @@
 // A box in the chat that takes a video from the person's device, for apps that can't pass an attached file.
 import { createHash, randomUUID } from "node:crypto";
 import type Reedapt from "reedapt";
+import { APIError } from "reedapt";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { call } from "./dub-editing.js";
@@ -10,6 +11,7 @@ import { UPLOAD_CARD } from "./upload-card.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
 export const UPLOAD_URI = "ui://reedapt/upload-1.html";
+const UPLOAD_PAGE = "https://dub.reedapt.com/upload";
 // On a dub, which box it came from.
 const BOX = "upload_box";
 const WRITES = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
@@ -31,6 +33,11 @@ async function forCard(work: () => Promise<Record<string, unknown>>) {
   let value: Record<string, unknown> = {};
   const result = await run(async () => (value = await work()));
   return result.isError ? result : { ...result, structuredContent: value };
+}
+
+async function dubsOf(reedapt: Reedapt, box: string): Promise<Row[]> {
+  const recent = (await reedapt.dubs.list({ limit: 50 })).data as (Row & { metadata?: Record<string, string> })[];
+  return recent.filter((d) => d.metadata?.[BOX] === box).map(rowOf);
 }
 
 export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origins: readonly string[], mediaOrigin?: string): void {
@@ -62,10 +69,11 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
         if (!usage.unlimited && usage.minutes_remaining != null && usage.minutes_remaining <= 0) {
           throw new Error("This account has no dubbing minutes left. The person can get more at https://dub.reedapt.com.");
         }
-        upload = { box: randomUUID(), options };
+        // The page is where the box sends someone it can't help.
+        upload = { box: randomUUID(), options, page: UPLOAD_PAGE };
         return {
           status: "waiting_for_file",
-          next: "The box is in the chat. Ask the person to choose their file there. The dub starts by itself and the box follows it, so don't call dub_media or show_dub_progress for it. If they don't see a box, they can upload at https://dub.reedapt.com/upload.",
+          next: `The box is in the chat. Ask the person to choose their file there. The dub starts by itself and the box follows it, so don't call dub_media or show_dub_progress for it. If they don't see a box, they can upload at ${UPLOAD_PAGE}.`,
         };
       });
       return result.isError ? result : { ...result, structuredContent: { upload } };
@@ -117,11 +125,20 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
     },
     ({ upload_id, parts, box, options }) =>
       forCard(async () => {
-        await call(reedapt(), "POST", `/uploads/${upload_id}/complete`, { parts });
         // The same press sent twice starts one dub.
         const key = createHash("sha256").update(JSON.stringify([upload_id, options])).digest("hex");
-        const made = await reedapt().dubs.create({ ...options, upload_id, metadata: { [BOX]: box } }, { idempotencyKey: `connector:${key}` });
-        return { dubs: (made.dubs as Row[]).map(rowOf), refused: made.refused ?? [] };
+        try {
+          await call(reedapt(), "POST", `/uploads/${upload_id}/complete`, { parts });
+          const made = await reedapt().dubs.create({ ...options, upload_id, metadata: { [BOX]: box } }, { idempotencyKey: `connector:${key}` });
+          return { dubs: (made.dubs as Row[]).map(rowOf), refused: made.refused ?? [] };
+        } catch (err) {
+          // An earlier press got through and only its answer was lost.
+          if (err instanceof APIError && (err.code === "UPLOAD_USED" || err.code === "ALREADY_STARTED")) {
+            const dubs = await dubsOf(reedapt(), box);
+            if (dubs.length) return { dubs, refused: [] };
+          }
+          throw err;
+        }
       }),
   );
 
@@ -135,10 +152,7 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
       _meta: CARD_ONLY,
     },
     ({ box }) =>
-      forCard(async () => {
-        const recent = (await reedapt().dubs.list({ limit: 50 })).data as (Row & { metadata?: Record<string, string> })[];
-        return { dubs: recent.filter((d) => d.metadata?.[BOX] === box).map(rowOf) };
-      }),
+      forCard(async () => ({ dubs: await dubsOf(reedapt(), box) })),
   );
 
   server.registerResource("upload", UPLOAD_URI, { title: "Upload from this device", mimeType: MIME }, async () => ({

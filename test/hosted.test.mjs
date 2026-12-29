@@ -206,7 +206,7 @@ test("a link without a file name can be given one, and a refusal keeps the file"
   trouble = { "POST /v1/dubs": 429 };
   const full = await client.callTool({ name: "dub_media", arguments: { ...dub, media_url: "https://example.com/a.mp4" } });
   assert.ok(full.isError);
-  assert.match(full.content[0].text, /^Error: RATE_LIMITED: no No dub was started.+upload_id "up_1"/);
+  assert.match(full.content[0].text, /^Error: no No dub was started.+upload_id "up_1"/);
   await client.close();
 });
 

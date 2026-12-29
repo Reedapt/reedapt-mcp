@@ -12,7 +12,7 @@ import { addDubEditingTools } from "./dub-editing.js";
 import { LiveApi } from "./live-api.js";
 import { type LiveExtra, addLiveTools } from "./live.js";
 import { addDubLibraryTools } from "./dub-library.js";
-import { INSTRUCTIONS, UPLOAD_INSTRUCTIONS, addSharedTools, dubOptions, makeServer, run } from "./tools.js";
+import { instructionsFor, addSharedTools, dubOptions, makeServer, run, wordsOf } from "./tools.js";
 import { FOLLOW, addProgressTool } from "./progress.js";
 import { addUploadTools } from "./upload.js";
 import { VERSION } from "./version.js";
@@ -35,6 +35,8 @@ export interface HostedConfig {
   liveExtras?: readonly LiveExtra[];
   /** Where finished dubs are downloaded from, such as https://files.example.com. With it, the progress card plays them. */
   mediaOrigin?: string;
+  /** Reedapt can fetch shared Google Drive links. */
+  driveLinks?: boolean;
   /** Where uploads are sent. With it, a card in the chat takes a video from the person's device. */
   uploadOrigins?: readonly string[];
   /** OpenAI's proof that we own the domain, while a submission is under review. */
@@ -113,7 +115,7 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 type Scope = "dubbing" | "live";
 
-function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: number, startBy: number): void {
+function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: number, startBy: number, drive = false): void {
   server.registerTool(
     "dub_media",
     {
@@ -121,7 +123,7 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: num
       description:
         "Dubs a video or audio file into one or more languages: detects the language spoken and the speakers, transcribes, translates and voices it, keeping the timing, the music and the sound effects. Send all the languages in one call. Uses one minute of the person's plan per minute of video, per language, so tell them the languages and check get_usage before a long one. Returns one dub per language, and in `refused` any language that didn't start and why: tell the person. If the file is still being fetched it returns an `upload_id` instead: call this again with that upload_id and the same languages.",
       inputSchema: {
-        media_url: z.string().url().optional().describe("An https:// link that downloads the video or audio file itself (mp4, mov, mkv, webm, avi, m4v, mpeg, mp3, wav, m4a, aac, flac or ogg). A shared Dropbox link to one file works. Links to YouTube, Google Drive, Vimeo or social media pages don't."),
+        media_url: z.string().url().optional().describe(`An https:// link that downloads the video or audio file itself (mp4, mov, mkv, webm, avi, m4v, mpeg, mp3, wav, m4a, aac, flac or ogg). A shared Dropbox${drive ? " or Google Drive" : ""} link to one file works. Links to YouTube, ${drive ? "" : "Google Drive, "}Vimeo or social media pages don't.`),
         filename: z
           .string()
           .trim()
@@ -183,13 +185,13 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: num
           if (err instanceof APIError && err.status < 500) {
             if (err.code === "UPLOAD_USED") throw err;
             throw new Error(
-              `${err.message} No dub was started. The file is still here: once this is sorted out, call dub_media with upload_id "${id}" instead of the link or file.` +
+              `${wordsOf(err)} No dub was started. The file is still here: once this is sorted out, call dub_media with upload_id "${id}" instead of the link or file.` +
                 (err.code === "TOO_MANY_DUBS_RUNNING" ? " Send only as many languages as the plan can run now, and the rest when those finish (dub_more_languages, or the link again)." : ""),
             );
           }
           // Sending the link or file again would make a new upload, and so a second dub.
           throw new Error(
-            `The dub may or may not have started (${err instanceof Error ? err.message : err}). Check list_dubs. To try again, call dub_media with upload_id "${id}" and the same languages, not the link or file.`,
+            `The dub may or may not have started (${wordsOf(err)}). Check list_dubs. To try again, call dub_media with upload_id "${id}" and the same languages, not the link or file.`,
           );
         }
       }),
@@ -384,10 +386,10 @@ export function makeHandler(config: HostedConfig): Handler {
       fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.any([init!.signal!, late.signal]) }),
       defaultHeaders: { "User-Agent": `reedapt-connector/${VERSION}` },
     });
-    const server = makeServer(uploads ? UPLOAD_INSTRUCTIONS : INSTRUCTIONS);
+    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads) }));
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
-      addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM);
+      addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks);
       addProgressTool(server, () => client, config.mediaOrigin);
       if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin);
       addSharedTools(server, () => client, {

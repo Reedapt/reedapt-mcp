@@ -27,6 +27,7 @@ const handle = makeHandler({
   // Such as "highlights,questions,traffic", as each is released to everyone.
   liveExtras: (process.env.CONNECTOR_LIVE_EXTRAS || "").split(",").filter(isLiveExtra),
   mediaOrigin: process.env.CONNECTOR_MEDIA_ORIGIN || undefined,
+  driveLinks: process.env.CONNECTOR_DRIVE_LINKS === "true",
   uploadOrigins: (process.env.CONNECTOR_UPLOAD_ORIGINS || "").split(",").filter(Boolean),
   openaiChallenge: process.env.OPENAI_APPS_CHALLENGE,
 });

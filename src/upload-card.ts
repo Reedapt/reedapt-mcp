@@ -13,7 +13,7 @@ const style = `[hidden] { display: none !important; }
 #problem:empty { display: none; }
 #stay { padding-top: 6px; }
 #dubs + .error { padding-top: 12px; }
-#again { margin-top: 12px; }
+#next { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; }
 @media (pointer: coarse) { #hint { display: none; } }
 `;
 
@@ -26,30 +26,28 @@ const body = `<section id="upload" hidden>
 <p id="stay" class="file">Keep this chat open until the upload finishes.</p>
 </div>
 <p id="problem" role="alert"></p>
-<button id="again" hidden>Try again</button>
+<div id="next" hidden><button id="again">Try again</button><button id="page" class="quiet" hidden>Upload on Reedapt</button></div>
 </section>
 `;
 
 const script = `
   // The upload: the file goes straight from here to storage, in parts.
   const AT_ONCE = 4, TRIES = 5;
-  let job = null, box = "", file = null, busy = false;
+  let job = null, box = "", pageUrl = "", file = null, busy = false;
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const ask = async (name, args) => {
     const result = await request("tools/call", { name, arguments: args });
     if (!result.isError) return result.structuredContent;
     const text = result.content && result.content[0] && result.content[0].text || "";
-    let known = {};
+    let known = { message: text.replace(/^Error: /, "") };
     try { known = JSON.parse(text); } catch {}
-    const error = new Error(known.message || text.replace(/^Error: /, ""));
-    error.code = known.error;
-    error.refused = Boolean(known.error) && !/RATE_LIMITED|INTERNAL|UNAVAILABLE/.test(known.error);
-    throw error;
+    throw Object.assign(new Error(known.message), { code: known.error, refused: !known.try_again, answered: true });
   };
   const steady = async (work) => {
     for (let n = 1; ; n++) {
       try { return await work(); } catch (e) {
-        if (e.refused || n === TRIES) throw e;
+        // A tool call that got no answer has already waited 40 seconds.
+        if (e.refused || n === (e.lost || e.answered ? TRIES : 2)) throw e;
         await wait(1000 * 2 ** (n - 1));
       }
     }
@@ -62,9 +60,9 @@ const script = `
     x.upload.onprogress = (e) => { alive(); moved(e.loaded); };
     x.onload = () => {
       const etag = x.getResponseHeader("ETag");
-      x.status === 200 && etag ? ok(etag) : fail(new Error("part"));
+      x.status === 200 && etag ? ok(etag) : fail(Object.assign(new Error("part"), { lost: true }));
     };
-    x.onerror = x.onabort = () => fail(new Error("part"));
+    x.onerror = x.onabort = () => fail(Object.assign(new Error("part"), { lost: true }));
     x.onloadend = () => clearTimeout(quiet);
     alive();
     x.send(part);
@@ -81,7 +79,7 @@ const script = `
     if (busy) return;
     busy = true;
     el("problem").textContent = "";
-    el("again").hidden = true;
+    el("next").hidden = true;
     el("drop").hidden = true;
     el("sending").hidden = el("stay").hidden = false;
     el("filename").textContent = file.name;
@@ -116,7 +114,7 @@ const script = `
             job.etags[n] = await steady(async () => {
               if (stopped) throw Object.assign(new Error("stopped"), { refused: true });
               try {
-                return await put(await linkFor(n), file.slice(from, from + part_size), (b) => { job.moving[n] = b; count(); });
+                return await put(await linkFor(n), file.slice(from, from + part_size), (b) => { job.moving[n] = b; job.sent = job.sent || b > 0; count(); });
               } finally { delete job.moving[n]; }
             });
           } catch (e) { stopped = true; throw e; }
@@ -133,16 +131,25 @@ const script = `
     } catch (e) {
       // Once every part is stored the file is kept: only the dub is left to start.
       const kept = job && job.stored && !/UPLOAD_GONE|FILE_TOO_LARGE|UNSUPPORTED_FILE_TYPE/.test(e.code);
-      const reason = e.refused ? e.message : "The upload stopped. Check your connection and try again.";
+      // A file that was moved or renamed after it was chosen can't be read.
+      const readable = await file.slice(0, 1).arrayBuffer().then(() => true, () => false);
+      const reached = job && (Object.keys(job.etags).length || job.sent);
+      const reason = !readable && !kept ? "This file can't be read any more. It may have been moved or renamed. Choose it again."
+        : e.refused ? e.message
+        : e.lost && !reached && navigator.onLine ? "This app didn't let the file through. Try again, or upload it on Reedapt."
+        : e.lost ? "The upload stopped. Check your connection and try again."
+        : e.answered ? /try again/i.test(e.message) ? e.message : e.message + " Try again in a minute."
+        : "Reedapt didn't answer. Try again in a minute.";
       el("problem").textContent = reason;
       el("stay").hidden = true;
-      const another = e.refused && !kept;
+      const another = !kept && (e.refused || !readable);
       el("again").textContent = another ? "Choose another file" : "Try again";
       el("again").dataset.fresh = another ? "yes" : "";
       if (another) el("sending").hidden = true;
       if (kept) el("amount").textContent = "Uploaded";
-      el("again").hidden = false;
-      if (e.refused) request("ui/update-model-context", { content: [{ type: "text", text: "The upload box answered: " + reason + (kept ? " The file is uploaded. Once this is sorted out, the person can press Try again in the box, or call dub_media with upload_id " + job.upload_id + "." : "") }] }).catch(() => {});
+      el("page").hidden = kept || !pageUrl;
+      el("next").hidden = false;
+      request("ui/update-model-context", { content: [{ type: "text", text: "The upload box answered: " + reason + (kept ? " The file is uploaded. Once this is sorted out, the person can press Try again in the box, or call dub_media with upload_id " + job.upload_id + "." : "") }] }).catch(() => {});
     }
     busy = false;
   }
@@ -177,12 +184,13 @@ const script = `
   const fresh = () => {
     job = null;
     el("file").value = "";
-    el("sending").hidden = el("again").hidden = true;
+    el("sending").hidden = el("next").hidden = true;
     el("problem").textContent = "";
     el("drop").hidden = false;
   };
   el("file").onchange = () => choose(el("file").files[0]);
   el("again").onclick = () => { if (el("again").dataset.fresh) fresh(); else send(); };
+  el("page").onclick = () => Promise.resolve(open(pageUrl)).catch(() => { el("problem").textContent = "Open " + pageUrl.replace("https:" + "//", "") + " in your browser."; });
   for (const type of ["dragenter", "dragover", "dragleave", "drop"]) {
     addEventListener(type, (e) => {
       e.preventDefault();
@@ -194,8 +202,17 @@ const script = `
   const showDubs = show;
   show = (result) => {
     const given = result && result.structuredContent && result.structuredContent.upload;
-    if (!given) return showDubs(result);
+    if (!given) {
+      const shown = showDubs(result);
+      // The page's own words for this are about dubs; the answer says what is missing.
+      if (!shown && result && result.isError) queueMicrotask(() => {
+        el("title").textContent = "Upload a file to dub";
+        el("note").textContent = "The upload box isn't ready yet. See the reply in the chat.";
+      });
+      return shown;
+    }
     box = given.box;
+    pageUrl = given.page || "";
     options = given.options;
     el("title").textContent = "Upload a file to dub";
     el("into").textContent = "Into " + options.target_languages.map(language).join(", ");

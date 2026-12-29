@@ -1,5 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import Reedapt, { APIError } from "reedapt";
+import Reedapt, { APIError, ConnectionError } from "reedapt";
 import { z } from "zod";
 import { ASK_FIRST, WRITTEN_BY_OTHERS, type TwoStep, changes, confirmArg, fromPeople } from "./confirm.js";
 import { VERSION } from "./version.js";
@@ -14,14 +14,48 @@ const ok = (value: unknown): ToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
 });
 
+const TRY_AGAIN = "Wait a minute, then try once more. If it still fails, tell the person Reedapt is having trouble and to try later.";
+/** What to do about a refusal, where its own words don't say. */
+const NEXT: Record<string, string> = {
+  TOO_MANY_DUBS_RUNNING: "Offer to start this when one of the running dubs finishes. Bigger plans run more at once: https://reedapt.com/pricing.",
+  RATE_LIMITED: "Wait a few minutes before trying again. Don't repeat the call now.",
+  FILE_TOO_LARGE: "The person can send a smaller copy, or choose a bigger plan at https://reedapt.com/pricing.",
+  UPLOAD_GONE: "The file has to be sent again.",
+  NOT_AVAILABLE: "Tell the person this isn't on their account yet. Trying again won't help.",
+  UNAUTHORIZED: "The person needs to connect Reedapt again in this app's settings.",
+};
+
+/** The words of an error, without the code the SDK puts in front. */
+export function wordsOf(err: unknown): string {
+  if (err instanceof APIError) return err.message.startsWith(`${err.code}: `) ? err.message.slice(err.code.length + 2) : err.message;
+  if (err instanceof ConnectionError) {
+    return /took too long/.test(err.message) ? "Reedapt took too long to answer." : "Reedapt can't be reached right now.";
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Whether the same call may work in a moment, with nothing changed. */
+const passing = (err: unknown): boolean =>
+  err instanceof ConnectionError ||
+  (err instanceof APIError && (err.status >= 500 || err.code === "RATE_LIMITED" || err.code === "IDEMPOTENCY_IN_PROGRESS"));
+
 export async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
   try {
     return ok(await fn());
   } catch (err) {
     const text =
       err instanceof APIError
-        ? JSON.stringify({ error: err.code, message: err.message, fields: err.fields, request_id: err.requestId })
-        : `Error: ${err instanceof Error ? err.message : String(err)}`;
+        ? JSON.stringify({
+            error: err.code,
+            message: wordsOf(err),
+            what_to_do: NEXT[err.code] ?? (err.status >= 500 ? TRY_AGAIN : undefined),
+            try_again: passing(err),
+            fields: err.fields,
+            request_id: err.requestId,
+          })
+        : err instanceof ConnectionError
+          ? JSON.stringify({ error: "UNREACHABLE", message: wordsOf(err), what_to_do: TRY_AGAIN, try_again: true })
+          : `Error: ${wordsOf(err)}`;
     return { content: [{ type: "text", text }], isError: true };
   }
 }
@@ -43,14 +77,28 @@ Not possible from here: changing lip movement, dubbing with the person's own sub
 
 If a tool is missing, the person may not have allowed it when they connected Reedapt: they can disconnect and connect again to choose. Dubbing also needs a paid plan; Live doesn't. NOT_AVAILABLE means the account doesn't have that feature yet: say so and don't retry.
 
+When something fails, say in plain words what happened and what the person can do next. Leave out error codes and request ids, unless they are writing to Reedapt support. Don't say something worked until a tool says so, and don't repeat a call that was refused unless its answer says to.
+
 Use only links and ids that the tools return. Never make one up.`;
 
 const FILES = /^Files: .+$/m;
 
-/** The same, where a card in the chat can take the file. */
-export const UPLOAD_INSTRUCTIONS = INSTRUCTIONS.replace(
+/** What the online connector can take: a Google Drive link, and a file from the person's device through a card. */
+export interface FileWays {
+  drive?: boolean;
+  box?: boolean;
+}
+
+const PAGES = (drive?: boolean) =>
+  drive
+    ? "A Google Drive link to one video works when it is shared with Anyone with the link; if it is refused, tell the person to open Share in Google Drive and choose that. Links to YouTube and other pages that play a video don't work"
+    : "Links to YouTube, Google Drive and other pages that play a video don't work";
+
+/** The instructions, with what this deployment can take. */
+export const instructionsFor = ({ drive, box }: FileWays): string => INSTRUCTIONS.replace(
   FILES,
-  `Files: a file your app can pass to dub_media, or a direct download link. If the video is on the person's device, or they attached one you can't pass, call upload_from_device: it shows an upload box in the chat. Links to YouTube, Google Drive and other pages that play a video don't work: ask for the original file and use upload_from_device. If no box appears, the person can upload at https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.`,
+  () => !box ? `Files: a direct download link, or a file your app can pass to the tool. ${PAGES(drive)}. For those, or a file you can't pass, send the person to https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.` :
+  `Files: a file your app can pass to dub_media, or a direct download link. If the video is on the person's device, or they attached one you can't pass, call upload_from_device: it shows an upload box in the chat. ${PAGES(drive)}: ask for the original file and use upload_from_device. If no box appears, the person can upload at https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.`,
 );
 
 /** What the person says about a dub, the same for a local file and a link. */
