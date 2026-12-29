@@ -100,7 +100,7 @@ test("a dub can be set for a time", async () => {
 
 test("a dub that can't air is refused before anything is asked", async () => {
   const c = await client();
-  for (const [change, says] of [[{ status: "processing" }, /isn't finished/], [{ audio: true }, /audio only/]]) {
+  for (const [change, says] of [[{ status: "processing" }, /isn't finished/]]) {
     seen.data["GET /dubs/job_1"] = { ...dub, ...change };
     assert.match((await use(c, "air_dub", air)).text, says);
   }
@@ -116,4 +116,16 @@ test("a video waiting to air can be cancelled from the chat only when this is on
   const { sent } = await twoSteps(await client(), "cancel_scheduled_broadcast", { schedule_id: "s2" });
   assert.deepEqual(sent.map((c) => c.path), ["/me/scheduled-content/s2/cancel"]);
   assert.match((await use(await connect(), "cancel_scheduled_broadcast", { schedule_id: "s2" })).text, /uploaded video/);
+});
+
+test("an audio dub airs too, and the person is told viewers see a still picture", async () => {
+  seen.data["GET /dubs/job_1"] = { ...dub, audio: true };
+  seen.data["GET /dubs/job_1/files"] = { files: [
+    { kind: "dubbed_audio_wav", filename: "a.wav", url: "https://files.example.com/w" },
+    { kind: "dub", filename: "a.mp3", url: "https://files.example.com/m" },
+  ] };
+  seen.answers["POST /me/scheduled-video"] = [201, video];
+  const { would, sent } = await twoSteps(await client(), "air_dub", air);
+  assert.match(would.picture, /still picture/);
+  assert.equal(sent[0].body.source_url, "https://files.example.com/m");
 });

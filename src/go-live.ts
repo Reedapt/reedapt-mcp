@@ -95,17 +95,16 @@ export function addGoLiveTools(server: Register, live: () => LiveApi, twoStep: T
   );
 }
 
-/** The dub's finished video, or why it can't go on air. */
+/** The dub's finished file, or why it can't go on air. */
 async function videoOf(reedapt: Reedapt, dubId: string) {
   const dub = await reedapt.dubs.retrieve(dubId);
   if (dub.status !== "completed") throw new Error("That dub isn't finished yet. Only a completed dub can go on air.");
-  if (dub.audio) throw new Error("That dub is audio only. Only a video can go on air from here.");
   const found = (await reedapt.dubs.files(dubId)) as Awaited<ReturnType<Reedapt["dubs"]["files"]>> & { up_to_date?: boolean };
   if (found.up_to_date === false) {
-    throw new Error("The dub was changed since its video was made. Make the final file first (make_final_file, or Download in Reedapt), then try again.");
+    throw new Error("The dub was changed since its file was made. Make the final file first (make_final_file, or Download in Reedapt), then try again.");
   }
   const file = found.files.find((f) => f.kind === "dub");
-  if (!file) throw new Error("That dub has no video file.");
+  if (!file) throw new Error("That dub has no file to put on air.");
   return { dub, file };
 }
 
@@ -115,7 +114,7 @@ export function addAirDubTool(server: Register, reedapt: () => Reedapt, live: ()
     {
       title: "Put a dub on air",
       description:
-        "Broadcasts a finished dubbed video on Reedapt Live like a live event, by itself: nobody has to press anything. Give starts_at for a date and time, or leave it out to go on air as soon as the video has been checked, which takes longer for a longer video. Up to 1 GB. Change or cancel it with change_scheduled_broadcast and cancel_scheduled_broadcast." +
+        "Broadcasts a finished dub on Reedapt Live like a live event, by itself: nobody has to press anything. An audio dub airs over a still picture. Give starts_at for a date and time, or leave it out to go on air as soon as the file has been checked, which takes longer for a longer recording. Up to 1 GB. Change or cancel it with change_scheduled_broadcast and cancel_scheduled_broadcast." +
         ASK_FIRST,
       inputSchema: {
         dub_id: id("The dub's id, from list_dubs."),
@@ -143,12 +142,13 @@ export function addAirDubTool(server: Register, reedapt: () => Reedapt, live: ()
           title,
           description,
           language: dub.target_language,
-          starts: starts_at === undefined ? "As soon as the video has been checked" : spelled(starts_at),
+          starts: starts_at === undefined ? "As soon as the file has been checked" : spelled(starts_at),
           ...(at && { starts_at, starts_at_utc: at }),
           ...(languages?.to.length && { interpretation: languages }),
           visibility: PUBLIC,
           emails: REMINDERS,
           starts_by_itself: true,
+          ...(dub.audio && { picture: "It is audio only, so viewers see a still picture." }),
         };
         return twoStep("air_dub", would, confirm, async () => {
           // The same confirmation sent twice airs it once.
@@ -165,7 +165,7 @@ export function addAirDubTool(server: Register, reedapt: () => Reedapt, live: ()
             done: true,
             on_air: false,
             broadcast: showSchedule(made),
-            next: "It isn't on air yet: Reedapt copies and checks the video first. Don't say it is live until get_scheduled_broadcast shows status live. If its status becomes failed, tell the person it didn't air.",
+            next: "It isn't on air yet: Reedapt copies and checks the file first. Don't say it is live until get_scheduled_broadcast shows status live. If its status becomes failed, tell the person it didn't air.",
           };
         }, left);
       }),
