@@ -12,8 +12,9 @@ import { addDubEditingTools } from "./dub-editing.js";
 import { LiveApi } from "./live-api.js";
 import { type LiveExtra, addLiveTools } from "./live.js";
 import { addDubLibraryTools } from "./dub-library.js";
-import { INSTRUCTIONS, addSharedTools, dubOptions, makeServer, run } from "./tools.js";
+import { INSTRUCTIONS, UPLOAD_INSTRUCTIONS, addSharedTools, dubOptions, makeServer, run } from "./tools.js";
 import { FOLLOW, addProgressTool } from "./progress.js";
+import { addUploadTools } from "./upload.js";
 import { VERSION } from "./version.js";
 
 export interface HostedConfig {
@@ -34,6 +35,8 @@ export interface HostedConfig {
   liveExtras?: readonly LiveExtra[];
   /** Where finished dubs are downloaded from, such as https://files.example.com. With it, the progress card plays them. */
   mediaOrigin?: string;
+  /** Where uploads are sent. With it, a card in the chat takes a video from the person's device. */
+  uploadOrigins?: readonly string[];
   /** OpenAI's proof that we own the domain, while a submission is under review. */
   openaiChallenge?: string;
   /** Milliseconds to wait for a download before handing back. */
@@ -128,7 +131,7 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: num
           .describe("With media_url, only if the link doesn't end in the file's name: a name with the right ending, such as talk.mp4."),
         file: attachedFile
           .optional()
-          .describe("A file attached to the chat, which only some apps can pass. Never make up its fields. If you can't pass it, ask for a direct link or an upload at https://dub.reedapt.com/upload."),
+          .describe("A file attached to the chat, which only some apps can pass. Never make up its fields. If you can't pass it, call upload_from_device if you have it; otherwise ask for a direct link or an upload at https://dub.reedapt.com/upload."),
         upload_id: z.string().optional().describe("From an earlier call that was still fetching the file."),
         ...dubOptions,
         has_permission: z
@@ -235,6 +238,7 @@ export function makeHandler(config: HostedConfig): Handler {
   // What this deployment can be asked to do, and which permission each tool needs.
   const offered: Scope[] = config.liveUrl ? ["dubbing", "live"] : ["dubbing"];
   const extras = new Set(config.liveExtras ?? []);
+  const uploads = config.uploadOrigins?.length ? config.uploadOrigins : undefined;
   const never = () => undefined as never;
   const unasked: TwoStep = async () => undefined;
   const needs = new Map<string, Scope[]>();
@@ -242,6 +246,7 @@ export function makeHandler(config: HostedConfig): Handler {
     dubbing: namesOf((server) => {
       addDubTool(server as McpServer, never, 0, 0);
       addProgressTool(server as McpServer, never);
+      if (uploads) addUploadTools(server as McpServer, never, uploads);
       addSharedTools(server as McpServer, never, { maxWait: MAX_WAIT_SECONDS, testKeys: false });
       if (config.dubEditing) {
         addDubEditingTools(server, never, unasked);
@@ -379,11 +384,12 @@ export function makeHandler(config: HostedConfig): Handler {
       fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.any([init!.signal!, late.signal]) }),
       defaultHeaders: { "User-Agent": `reedapt-connector/${VERSION}` },
     });
-    const server = makeServer(INSTRUCTIONS);
+    const server = makeServer(uploads ? UPLOAD_INSTRUCTIONS : INSTRUCTIONS);
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
       addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM);
       addProgressTool(server, () => client, config.mediaOrigin);
+      if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin);
       addSharedTools(server, () => client, {
         maxWait: MAX_WAIT_SECONDS,
         testKeys: false,

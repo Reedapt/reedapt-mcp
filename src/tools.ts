@@ -45,6 +45,14 @@ If a tool is missing, the person may not have allowed it when they connected Ree
 
 Use only links and ids that the tools return. Never make one up.`;
 
+const FILES = /^Files: .+$/m;
+
+/** The same, where a card in the chat can take the file. */
+export const UPLOAD_INSTRUCTIONS = INSTRUCTIONS.replace(
+  FILES,
+  `Files: a file your app can pass to dub_media, or a direct download link. If the video is on the person's device, or they attached one you can't pass, call upload_from_device: it shows an upload box in the chat. Links to YouTube, Google Drive and other pages that play a video don't work: ask for the original file and use upload_from_device. If no box appears, the person can upload at https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.`,
+);
+
 /** What the person says about a dub, the same for a local file and a link. */
 export const dubOptions = {
   source_language: z

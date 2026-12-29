@@ -7,13 +7,13 @@ import { READS, run } from "./tools.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
 export const CARD_URI = "ui://reedapt/dub-progress-1.html";
-const MIME = "text/html;profile=mcp-app";
+export const MIME = "text/html;profile=mcp-app";
 
 /** Added to an answer that starts dubs. */
 export const FOLLOW =
   "Call show_dub_progress once with these dub ids. Where the app can show it, the card updates by itself, so don't draw your own or keep checking. Reedapt also emails the person when a dub is ready, unless they turned that off.";
 
-interface Row {
+export interface Row {
   id: string;
   name?: string | null;
   target_language?: string | null;
@@ -23,6 +23,21 @@ interface Row {
   error?: { message?: string } | null;
   url?: string | null;
 }
+
+/** The page, allowed to play finished dubs. */
+export const playing = (page: string): string => page.replace("<html ", "<html data-plays ");
+
+/** Only what a card shows of a dub. */
+export const rowOf = (d: Row): Row => ({
+  id: d.id,
+  name: d.name ?? null,
+  target_language: d.target_language ?? null,
+  status: d.status,
+  stage: d.stage ?? null,
+  progress: d.progress,
+  error: d.error?.message ? { message: d.error.message } : null,
+  url: d.url ?? null,
+});
 
 /** mediaOrigin is where finished dubs are downloaded from; with it the card can play them. */
 export function addProgressTool(server: McpServer, reedapt: () => Reedapt, mediaOrigin?: string): void {
@@ -42,23 +57,14 @@ export function addProgressTool(server: McpServer, reedapt: () => Reedapt, media
       },
     },
     async ({ dub_ids }) => {
-      let dubs: Partial<Row>[] = [];
+      let dubs: Row[] = [];
       const result = await run(async () => {
         // One read finds recent dubs, however many are followed; older ones are asked for by id.
         const recent = new Map(((await reedapt().dubs.list({ limit: 50 })).data as Row[]).map((d) => [d.id, d]));
         const rows = await Promise.all(
           [...new Set(dub_ids)].map(async (id) => recent.get(id) ?? ((await reedapt().dubs.retrieve(id)) as Row)),
         );
-        dubs = rows.map((d) => ({
-          id: d.id,
-          name: d.name ?? null,
-          target_language: d.target_language ?? null,
-          status: d.status,
-          stage: d.stage ?? null,
-          progress: d.progress,
-          error: d.error?.message ? { message: d.error.message } : null,
-          url: d.url ?? null,
-        }));
+        dubs = rows.map(rowOf);
         return { dubs };
       });
       return result.isError ? result : { ...result, structuredContent: { dubs } };
@@ -74,7 +80,7 @@ export function addProgressTool(server: McpServer, reedapt: () => Reedapt, media
         {
           uri: CARD_URI,
           mimeType: MIME,
-          text: mediaOrigin ? CARD.replace("<html ", "<html data-plays ") : CARD,
+          text: mediaOrigin ? playing(CARD) : CARD,
           _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: mediaOrigin ? [mediaOrigin] : [] } } },
         },
       ],
