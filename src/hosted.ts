@@ -10,6 +10,7 @@ import { addBroadcastDubTool } from "./broadcast-dubbing.js";
 import { type Register, type TwoStep, twoStepFor } from "./confirm.js";
 import { addDubEditingTools } from "./dub-editing.js";
 import { LiveApi } from "./live-api.js";
+import { addAirDubTool, addGoLiveTools } from "./go-live.js";
 import { type LiveExtra, addLiveTools } from "./live.js";
 import { addDubLibraryTools } from "./dub-library.js";
 import { instructionsFor, addSharedTools, dubOptions, makeServer, run, wordsOf } from "./tools.js";
@@ -245,6 +246,7 @@ export function makeHandler(config: HostedConfig): Handler {
   const uploads = config.uploadOrigins?.length ? config.uploadOrigins : undefined;
   const never = () => undefined as never;
   const unasked: TwoStep = async () => undefined;
+  const goLive = extras.has("go-live");
   const needs = new Map<string, Scope[]>();
   const tools: Record<Scope, string[]> = {
     dubbing: namesOf((server) => {
@@ -257,7 +259,10 @@ export function makeHandler(config: HostedConfig): Handler {
         addDubLibraryTools(server, never, unasked);
       }
     }),
-    live: config.liveUrl ? namesOf((server) => addLiveTools(server, never, unasked, extras)) : [],
+    live: config.liveUrl ? namesOf((server) => {
+      addLiveTools(server, never, unasked, extras);
+      if (goLive) addGoLiveTools(server, never, unasked);
+    }) : [],
   };
   for (const [scope, names] of Object.entries(tools)) {
     for (const name of names) needs.set(name, [scope as Scope]);
@@ -267,6 +272,10 @@ export function makeHandler(config: HostedConfig): Handler {
     for (const name of namesOf((server) => addBroadcastDubTool(server, never, never, unasked, { downloadWait: 0, startBy: 0, highlights: extras.has("highlights") }))) {
       needs.set(name, ["dubbing", "live"]);
     }
+  }
+
+  if (goLive && config.liveUrl) {
+    for (const name of namesOf((server) => addAirDubTool(server, never, never, unasked))) needs.set(name, ["dubbing", "live"]);
   }
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -394,7 +403,7 @@ export function makeHandler(config: HostedConfig): Handler {
     });
     // Gemini never asks for a card's page, so an answer there mustn't send people looking for one.
     const cards = !/^Google\b/.test(request.headers.get("user-agent") ?? "");
-    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards }));
+    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive }));
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
       addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks);
@@ -414,6 +423,10 @@ export function makeHandler(config: HostedConfig): Handler {
     if (config.liveUrl && scopes.includes("live")) {
       const api = new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`);
       addLiveTools(server, () => api, twoStep, extras);
+      if (goLive) {
+        addGoLiveTools(server, () => api, twoStep);
+        if (scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep);
+      }
       if (broadcastDubbing && scopes.includes("dubbing")) {
         addBroadcastDubTool(server, () => client, () => api, twoStep, {
           downloadWait: config.downloadWait ?? MAX_WAIT_SECONDS * 1000,
