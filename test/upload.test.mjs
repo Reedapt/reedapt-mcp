@@ -1,4 +1,5 @@
 // The upload box: who sees its tools, what it sends, and what it refuses before a long upload.
+import { Script } from "node:vm";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect, fake, key, make, names, rpc, seen, writes } from "./fake.mjs";
@@ -122,4 +123,10 @@ test("an app that remembers a card's old address still gets the page", async () 
     assert.equal(now.text, before.text);
     assert.deepEqual(now._meta, before._meta);
   }
+});
+
+test("each card's script runs: the two share one page, so a name used twice stops it all", async () => {
+  const { CARD } = await import("../dist/progress-card.js");
+  const { UPLOAD_CARD } = await import("../dist/upload-card.js");
+  for (const page of [CARD, UPLOAD_CARD]) new Script(page.match(/<script>([\s\S]*)<\/script>/)[1]);
 });
