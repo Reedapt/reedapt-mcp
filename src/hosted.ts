@@ -280,7 +280,7 @@ export function makeHandler(config: HostedConfig): Handler {
     }
   }
 
-  if (offersGoLive && config.liveUrl) {
+  if (offersGoLive && extras.has("air-dub") && config.liveUrl) {
     for (const name of namesOf((server) => addAirDubTool(server, never, never, unasked))) needs.set(name, ["dubbing", "live"]);
   }
 
@@ -430,7 +430,7 @@ export function makeHandler(config: HostedConfig): Handler {
     const api = config.liveUrl && scopes.includes("live") ? new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`) : undefined;
     const theirs = api ? await extrasFor(token, api) : new Set<LiveExtra>();
     const goLive = theirs.has("go-live");
-    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive }));
+    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive, airDub: goLive && theirs.has("air-dub") && scopes.includes("dubbing") }));
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
       addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks);
@@ -454,7 +454,7 @@ export function makeHandler(config: HostedConfig): Handler {
         const camera = theirs.has("camera") && cards;
         if (camera) addCameraTools(server, () => api);
         addGoLiveTools(server, () => api, twoStep, camera);
-        if (scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep);
+        if (theirs.has("air-dub") && scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep);
       }
       if (broadcastDubbing && scopes.includes("dubbing")) {
         addBroadcastDubTool(server, () => client, () => api, twoStep, {
