@@ -69,11 +69,17 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
         if (!usage.unlimited && usage.minutes_remaining != null && usage.minutes_remaining <= 0) {
           throw new Error("This account has no dubbing minutes left. The person can get more at https://dub.reedapt.com.");
         }
-        // The page is where the box sends someone it can't help.
-        upload = { box: randomUUID(), options, page: UPLOAD_PAGE };
+        // For someone the box can't help, or whose app never shows it. The page takes one language.
+        const [first, ...others] = options.target_languages;
+        const page = `${UPLOAD_PAGE}?into=${encodeURIComponent(first!)}`;
+        upload = { box: randomUUID(), options, page };
         return {
           status: "waiting_for_file",
-          next: `The box is in the chat. Ask the person to choose their file there. The dub starts by itself and the box follows it, so don't call dub_media or show_dub_progress for it. If they don't see a box, they can upload at ${UPLOAD_PAGE}.`,
+          upload_page: page,
+          next:
+            "Some versions of the app don't show the box, and you can't tell. So say both, in one or two short sentences: they can choose the file in the box if they see one here, or else upload it at upload_page, which opens in Reedapt with the language already chosen. Give that link in full." +
+            (others.length ? " The page starts one language; once that dub is ready you can add the others with dub_more_languages if you have it." : "") +
+            " With the box, the dub starts by itself and the box follows it, so don't call dub_media or show_dub_progress for it. After the page, find the dub with list_dubs.",
         };
       });
       return result.isError ? result : { ...result, structuredContent: { upload } };
