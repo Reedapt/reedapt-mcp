@@ -389,3 +389,30 @@ test("the key is never in an answer or a log, and a write with no answer says so
     console.error = was;
   }
 });
+
+const profile = { slug: "grace", display_name: "Grace", bio: "Old", links: [{ title: "Site", url: "https://example.org" }], profile_type: null, creator_id: "c" };
+
+test("the profile is read, and changed only after it is shown", async () => {
+  const handle = make({ liveExtras: ["profile"] });
+  const client = await connect(ALL, handle);
+  seen.answers["GET /me/profile"] = [200, profile];
+  seen.answers["PATCH /me/profile"] = [200, { ...profile, bio: "Sundays at ten" }];
+  assert.deepEqual((await use(client, "get_profile")).value.profile, {
+    display_name: "Grace", bio: "Old", links: profile.links, profile_type: null, url: "https://reedapt.live/@grace",
+  });
+  const { would, result } = await twoSteps(client, "edit_profile", { bio: "Sundays at ten" });
+  assert.deepEqual([would.now, would.after], [{ bio: "Old" }, { bio: "Sundays at ten" }]);
+  assert.equal(result.profile.bio, "Sundays at ten");
+  assert.deepEqual(writes().map((w) => w.body), [{ bio: "Sundays at ten" }]);
+  assert.match((await use(client, "edit_profile", {})).text, /Say what to change/);
+  assert.ok((await use(client, "edit_profile", { links: [{ title: "x", url: "javascript:alert(1)" }] })).error);
+});
+
+test("a post is published only after it is shown", async () => {
+  const client = await connect(ALL, make({ liveExtras: ["posts"] }));
+  seen.answers["POST /me/posts"] = [201, { id: "9", kind: "poll", body: "Which day?", options: [{ id: "1", label: "Sat" }] }];
+  const { would, result } = await twoSteps(client, "write_post", { text: "Which day?", poll_options: ["Sat", "Sun"] });
+  assert.equal(would.action, "Publish a poll");
+  assert.equal(result.post.id, "9");
+  assert.deepEqual(writes().map((w) => w.body), [{ body: "Which day?", poll_options: ["Sat", "Sun"], comments_enabled: true }]);
+});
