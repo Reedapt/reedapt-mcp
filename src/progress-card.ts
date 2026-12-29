@@ -15,7 +15,9 @@ export const cardPage = ({ style = "", body = "", script = "" }: Extra = {}): st
 :root { --bg: #fff; --text: #0a0a0a; --soft: #5f6368; --line: #e6e6e6; --track: #ececec; --blue: #0466c8; --bad: #b3261e; --button: #0a0a0a; --on-button: #fff; color-scheme: light; }
 :root[data-theme=dark] { --bg: transparent; --text: #f5f5f5; --soft: #a3a3a3; --line: #2e2e2e; --track: #2e2e2e; --blue: #4a9eee; --bad: #f2867f; --button: #f5f5f5; --on-button: #0a0a0a; color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; }
-body { background: var(--bg); color: var(--text); font: 14px/20px Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; padding: 16px; }
+body { background: var(--bg); color: var(--text); font: 14px/20px Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+/* Not on the body: ChatGPT takes away its top and bottom padding. */
+.page { padding: 16px; }
 h1 { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 li { list-style: none; padding: 12px 0; border-bottom: 1px solid var(--line); }
 ul { padding: 0; }
@@ -40,9 +42,11 @@ button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 #note { padding-top: 12px; }
 @media (prefers-reduced-motion: reduce) { .bar div { transition: none; } }
 ${style}</style>
+<div class="page">
 <h1 id="title">Your dubs</h1>
 ${body}<ul id="dubs"></ul>
 <p id="note" role="status"></p>
+</div>
 <script>
 (() => {
   const el = (id) => document.getElementById(id);
