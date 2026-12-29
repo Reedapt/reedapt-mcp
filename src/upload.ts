@@ -54,7 +54,7 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
           .describe("True only when the person has said they own this recording, or may dub it and the voices in it. Ask them if they haven't said."),
       },
       annotations: READS,
-      _meta: { ui: { resourceUri: UPLOAD_URI }, "openai/outputTemplate": UPLOAD_URI, "openai/widgetAccessible": true },
+      _meta: { ui: { resourceUri: UPLOAD_URI }, "ui/resourceUri": UPLOAD_URI, "openai/outputTemplate": UPLOAD_URI, "openai/widgetAccessible": true },
     },
     async ({ has_permission, ...options }) => {
       let upload: Record<string, unknown> = {};

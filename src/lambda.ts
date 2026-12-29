@@ -29,6 +29,7 @@ const handle = makeHandler({
   mediaOrigin: process.env.CONNECTOR_MEDIA_ORIGIN || undefined,
   driveLinks: process.env.CONNECTOR_DRIVE_LINKS === "true",
   uploadOrigins: (process.env.CONNECTOR_UPLOAD_ORIGINS || "").split(",").filter(Boolean),
+  logRequests: true,
   openaiChallenge: process.env.OPENAI_APPS_CHALLENGE,
 });
 

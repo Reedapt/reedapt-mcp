@@ -39,6 +39,8 @@ export interface HostedConfig {
   driveLinks?: boolean;
   /** Where uploads are sent. With it, a card in the chat takes a video from the person's device. */
   uploadOrigins?: readonly string[];
+  /** Writes what each request asks for to the log: names only, never what was sent with them. */
+  logRequests?: boolean;
   /** OpenAI's proof that we own the domain, while a submission is under review. */
   openaiChallenge?: string;
   /** Milliseconds to wait for a download before handing back. */
@@ -206,16 +208,16 @@ function namesOf(add: (server: Register) => void): string[] {
   return names;
 }
 
-/** The tools a request calls, without using up its body. */
-async function called(request: Request): Promise<string[]> {
+/** What a request asks for (its method, and the tool or card it names), without using up its body. */
+async function asked(request: Request): Promise<{ method: string; name: string }[]> {
   if (Number(request.headers.get("content-length")) > MAX_BODY) return [];
   try {
     const text = await request.clone().text();
     if (text.length > MAX_BODY) return [];
     return [JSON.parse(text)]
       .flat()
-      .filter((message) => message?.method === "tools/call")
-      .map((message) => String(message.params?.name));
+      .filter((message) => typeof message?.method === "string")
+      .map(({ method, params }) => ({ method, name: String((method === "resources/read" ? params?.uri : params?.name) ?? "") }));
   } catch {
     // Not JSON: the transport answers that.
     return [];
@@ -366,8 +368,12 @@ export function makeHandler(config: HostedConfig): Handler {
     // Nothing is pushed to clients and no session is kept, so there is no stream to open or close.
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
 
-    const missing = (await called(request))
-      .flatMap((name) => needs.get(name) ?? [])
+    const wanted = await asked(request);
+    // Whether an app ever fetched a card is the first thing to know when it doesn't show one.
+    if (config.logRequests) console.log("asked:", JSON.stringify(wanted).slice(0, 300), (request.headers.get("user-agent") ?? "").slice(0, 60));
+    const missing = wanted
+      .filter(({ method }) => method === "tools/call")
+      .flatMap(({ name }) => needs.get(name) ?? [])
       .filter((scope) => !scopes.includes(scope));
     if (missing.length) return moreAccess([...new Set(missing)]);
 

@@ -52,7 +52,7 @@ export function addProgressTool(server: McpServer, reedapt: () => Reedapt, media
       annotations: READS,
       _meta: {
         ui: { resourceUri: CARD_URI },
-        "openai/outputTemplate": CARD_URI,
+        "ui/resourceUri": CARD_URI, "openai/outputTemplate": CARD_URI,
         "openai/widgetAccessible": true,
       },
     },
