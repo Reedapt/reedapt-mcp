@@ -7,7 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import Reedapt, { APIError } from "reedapt";
 import { z } from "zod";
 import { addBroadcastDubTool } from "./broadcast-dubbing.js";
-import { type Register, type TwoStep, twoStepFor } from "./confirm.js";
+import { type Register, type TwoStep, confirmArg, twoStepFor } from "./confirm.js";
 import { addDubEditingTools } from "./dub-editing.js";
 import { addCameraTools } from "./camera.js";
 import { LiveApi } from "./live-api.js";
@@ -117,17 +117,31 @@ function fromTool(origin: string): boolean {
   return protocol === "https:" && TOOL_SITES.some((site) => hostname === site || hostname.endsWith(`.${site}`));
 }
 
+/** Dubs that spend a lot at once wait for a yes: more languages than this in one call, or this many dubs in an hour. */
+const MANY_LANGUAGES = 3;
+const MANY_DUBS = 5;
+
+async function manyLately(reedapt: Reedapt): Promise<boolean> {
+  // Only a brake: if the list can't be read, the dub's own checks still apply.
+  const recent = (await reedapt.dubs.list({ limit: MANY_DUBS }).catch(() => undefined))?.data ?? [];
+  const oldest = recent[MANY_DUBS - 1]?.created_at;
+  if (!oldest) return false;
+  // The API's times are UTC and don't say so.
+  const at = Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(oldest) ? oldest : `${oldest}Z`);
+  return Date.now() - at < 3_600_000;
+}
+
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 type Scope = "dubbing" | "live";
 
-function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: number, startBy: number, drive = false): void {
+function addDubTool(server: McpServer, reedapt: () => Reedapt, twoStep: TwoStep, downloadWait: number, startBy: number, drive = false): void {
   server.registerTool(
     "dub_media",
     {
       title: "Dub a video or audio file",
       description:
-        "Dubs a video or audio file into one or more languages: detects the language spoken and the speakers, transcribes, translates and voices it, keeping the timing, the music and the sound effects. Send all the languages in one call. Uses one minute of the person's plan per minute of video, per language, so tell them the languages and check get_usage before a long one. Returns one dub per language, and in `refused` any language that didn't start and why: tell the person. If the file is still being fetched it returns an `upload_id` instead: call this again with that upload_id and the same languages.",
+        "Dubs a video or audio file into one or more languages: detects the language spoken and the speakers, transcribes, translates and voices it, keeping the timing, the music and the sound effects. Send all the languages in one call. Uses one minute of the person's plan per minute of video, per language, so tell them the languages and check get_usage before a long one. Returns one dub per language, and in `refused` any language that didn't start and why: tell the person. If the file is still being fetched it returns an `upload_id` instead: call this again with that upload_id and the same languages. More than three languages at once, or many dubs within an hour, take two steps: the first call starts nothing and returns what would happen and a `confirm` code. Ask the person, and call again with that code only if they say yes.",
       inputSchema: {
         media_url: z.string().url().optional().describe(`An https:// link that downloads the video or audio file itself (mp4, mov, mkv, webm, avi, m4v, mpeg, mp3, wav, m4a, aac, flac or ogg). A shared Dropbox${drive ? " or Google Drive" : ""} link to one file works. Links to YouTube, ${drive ? "" : "Google Drive, "}Vimeo or social media pages don't.`),
         filename: z
@@ -145,11 +159,12 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: num
         has_permission: z
           .boolean()
           .describe("True only when the person has said they own this recording, or may dub it and the voices in it. Ask them if they haven't said."),
+        confirm: confirmArg,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
       _meta: { "openai/fileParams": ["file"] },
     },
-    ({ media_url, filename, file, upload_id, has_permission, ...params }) =>
+    ({ media_url, filename, file, upload_id, has_permission, confirm, ...params }) =>
       run(async () => {
         if (!has_permission) {
           throw new Error("Ask the person to confirm they own this recording, or have permission to dub it and the voices in it.");
@@ -157,20 +172,33 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, downloadWait: num
         if ([media_url, file, upload_id].filter(Boolean).length !== 1) {
           throw new Error("Send one of media_url, file or upload_id.");
         }
+        const url = media_url ?? file?.download_url;
+        if (url && !/^https:\/\//i.test(url)) throw new Error("The link must start with https://.");
+        const languages = [...new Set(params.target_languages)].sort();
+        const would = (source: string) => ({ action: "Start these dubs", source, languages, cost: "One minute of the plan per minute of video, for each language" });
+        // A file's link is signed again on every call; its id stays.
+        const source = upload_id ?? media_url ?? file!.file_id;
+        const many = languages.length > MANY_LANGUAGES || (await manyLately(reedapt()));
+        if (many) {
+          const agreed = await twoStep("dub_media", would(source), confirm, async () => undefined);
+          if (agreed) return agreed;
+        }
         let id = upload_id;
-        if (!id) {
-          const url = media_url ?? file!.download_url;
-          if (!/^https:\/\//i.test(url)) throw new Error("The link must start with https://.");
+        if (!id && url) {
           const upload = await reedapt().uploads.fromUrl(url, {
             wait: false,
             filename: file ? fileName(file) : filename,
           });
           id = upload.id;
         }
+        if (!id) throw new Error("Send one of media_url, file or upload_id.");
+        // Already agreed to: the code for carrying on goes with the upload.
+        const carryOn = many ? ((await twoStep("dub_media", would(id), undefined, async () => undefined)) as { confirm: string }).confirm : undefined;
         const notStarted = {
           status: "fetching_file",
           upload_id: id,
-          next: "The dub has not started. Call dub_media again with this upload_id and the same languages.",
+          ...(carryOn && { confirm: carryOn }),
+          next: `The dub has not started. Call dub_media again with this upload_id${carryOn ? ", this confirm" : ""} and the same languages.`,
         };
         const deadline = Math.min(Date.now() + downloadWait, startBy);
         for (;;) {
@@ -255,7 +283,7 @@ export function makeHandler(config: HostedConfig): Handler {
   const needs = new Map<string, Scope[]>();
   const tools: Record<Scope, string[]> = {
     dubbing: namesOf((server) => {
-      addDubTool(server as McpServer, never, 0, 0);
+      addDubTool(server as McpServer, never, unasked, 0, 0);
       addProgressTool(server as McpServer, never);
       if (uploads) addUploadTools(server as McpServer, never, uploads);
       addSharedTools(server as McpServer, never, { maxWait: MAX_WAIT_SECONDS, testKeys: false });
@@ -433,7 +461,7 @@ export function makeHandler(config: HostedConfig): Handler {
     const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive, airDub: goLive && theirs.has("air-dub") && scopes.includes("dubbing") }));
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
-      addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks);
+      addDubTool(server, () => client, twoStep, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks);
       addProgressTool(server, () => client, config.mediaOrigin);
       if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin, cards);
       addSharedTools(server, () => client, {
@@ -441,6 +469,7 @@ export function makeHandler(config: HostedConfig): Handler {
         testKeys: false,
         hold: config.waitHold ?? WAIT_HOLD,
         finalFileTool: config.dubEditing,
+        twoStep,
       });
       if (config.dubEditing) {
         addDubEditingTools(server, () => client, twoStep);

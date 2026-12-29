@@ -6,7 +6,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { call } from "./dub-editing.js";
 import { type Row, addCard, rowOf } from "./progress.js";
-import { READS, dubOptions, run } from "./tools.js";
+import { READS, dubOptions, run, visible } from "./tools.js";
 import { UPLOAD_CARD } from "./upload-card.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
@@ -33,7 +33,7 @@ interface Signed {
 export async function forCard(work: () => Promise<Record<string, unknown>>) {
   let value: Record<string, unknown> = {};
   const result = await run(async () => (value = await work()));
-  return result.isError ? result : { ...result, structuredContent: value };
+  return result.isError ? result : { ...result, structuredContent: visible(value) };
 }
 
 async function dubsOf(reedapt: Reedapt, box: string): Promise<Row[]> {
@@ -87,7 +87,7 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
             " With the box, the dub starts by itself and the box follows it, so don't call dub_media or show_dub_progress for it. After the page, find the dub with list_dubs.",
         };
       });
-      return result.isError ? result : { ...result, structuredContent: { upload } };
+      return result.isError ? result : { ...result, structuredContent: visible({ upload }) };
     },
   );
 

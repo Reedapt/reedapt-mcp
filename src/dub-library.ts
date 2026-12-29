@@ -58,7 +58,7 @@ export function addDubLibraryTools(server: Register, reedapt: () => Reedapt, two
     "list_folder_dubs",
     {
       title: "List a folder's dubs",
-      description: "The dubs in one of the person's own folders, newest first.",
+      description: "The dubs in one of the person's own folders, newest first." + WRITTEN_BY_OTHERS,
       inputSchema: {
         folder_id: folderId,
         limit: z.number().int().min(1).max(100).default(20),
@@ -66,7 +66,7 @@ export function addDubLibraryTools(server: Register, reedapt: () => Reedapt, two
       },
       annotations: READS,
     },
-    ({ folder_id, limit, offset }) => run(() => call(reedapt(), "GET", `/folders/${folder_id}/dubs?limit=${limit}&offset=${offset}`)),
+    ({ folder_id, limit, offset }) => run(async () => fromPeople(await call(reedapt(), "GET", `/folders/${folder_id}/dubs?limit=${limit}&offset=${offset}`))),
   );
 
   server.registerTool(
