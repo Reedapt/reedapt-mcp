@@ -5,12 +5,13 @@ import { APIError } from "reedapt";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { call } from "./dub-editing.js";
-import { MIME, type Row, playing, rowOf } from "./progress.js";
+import { type Row, addCard, rowOf } from "./progress.js";
 import { READS, dubOptions, run } from "./tools.js";
 import { UPLOAD_CARD } from "./upload-card.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
-export const UPLOAD_URI = "ui://reedapt/upload-1.html";
+export const UPLOAD_URI = "ui://reedapt/upload-2.html";
+const OLD_UPLOAD_URIS = ["ui://reedapt/upload-1.html"];
 const UPLOAD_PAGE = "https://dub.reedapt.com/upload";
 // On a dub, which box it came from.
 const BOX = "upload_box";
@@ -77,7 +78,7 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
           status: "waiting_for_file",
           upload_page: page,
           next:
-            "Some versions of the app don't show the box, and you can't tell. So say both, in one or two short sentences: they can choose the file in the box if they see one here, or else upload it at upload_page, which opens in Reedapt with the language already chosen. Give that link in full." +
+            "Some versions of the app don't show the box, and you can't tell. So say both, in one or two short sentences: they can choose the file in the box here (refreshing the page can bring it up), or else upload it at upload_page, which opens in Reedapt with the language already chosen. Give that link in full." +
             (others.length ? " The page starts one language; once that dub is ready you can add the others with dub_more_languages if you have it." : "") +
             " With the box, the dub starts by itself and the box follows it, so don't call dub_media or show_dub_progress for it. After the page, find the dub with list_dubs.",
         };
@@ -161,14 +162,5 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
       forCard(async () => ({ dubs: await dubsOf(reedapt(), box) })),
   );
 
-  server.registerResource("upload", UPLOAD_URI, { title: "Upload from this device", mimeType: MIME }, async () => ({
-    contents: [
-      {
-        uri: UPLOAD_URI,
-        mimeType: MIME,
-        text: mediaOrigin ? playing(UPLOAD_CARD) : UPLOAD_CARD,
-        _meta: { ui: { prefersBorder: true, csp: { connectDomains: [...origins], resourceDomains: mediaOrigin ? [mediaOrigin] : [] } } },
-      },
-    ],
-  }));
+  addCard(server, "upload", "Upload from this device", [UPLOAD_URI, ...OLD_UPLOAD_URIS], UPLOAD_CARD, origins, mediaOrigin);
 }

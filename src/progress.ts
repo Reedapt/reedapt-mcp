@@ -6,7 +6,9 @@ import { CARD } from "./progress-card.js";
 import { READS, run } from "./tools.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
-export const CARD_URI = "ui://reedapt/dub-progress-1.html";
+export const CARD_URI = "ui://reedapt/dub-progress-2.html";
+// Old chats, and apps that remember the tools, still ask for these: they get today's page.
+const OLD_CARD_URIS = ["ui://reedapt/dub-progress-1.html"];
 export const MIME = "text/html;profile=mcp-app";
 
 /** Added to an answer that starts dubs. */
@@ -38,6 +40,17 @@ export const rowOf = (d: Row): Row => ({
   error: d.error?.message ? { message: d.error.message } : null,
   url: d.url ?? null,
 });
+
+/** Serves a card's page, at its address and the ones it had before. */
+export function addCard(server: McpServer, name: string, title: string, [uri, ...old]: string[], text: string, connectDomains: readonly string[], mediaOrigin?: string): void {
+  const _meta = { ui: { prefersBorder: true, csp: { connectDomains: [...connectDomains], resourceDomains: mediaOrigin ? [mediaOrigin] : [] } } };
+  const page = mediaOrigin ? playing(text) : text;
+  [uri!, ...old].forEach((address, n) =>
+    server.registerResource(n ? `${name}-old-${n}` : name, address, { title, mimeType: MIME }, async () => ({
+      contents: [{ uri: address, mimeType: MIME, text: page, _meta }],
+    })),
+  );
+}
 
 /** mediaOrigin is where finished dubs are downloaded from; with it the card can play them. */
 export function addProgressTool(server: McpServer, reedapt: () => Reedapt, mediaOrigin?: string): void {
@@ -71,19 +84,5 @@ export function addProgressTool(server: McpServer, reedapt: () => Reedapt, media
     },
   );
 
-  server.registerResource(
-    "dub-progress",
-    CARD_URI,
-    { title: "Dub progress", mimeType: MIME },
-    async () => ({
-      contents: [
-        {
-          uri: CARD_URI,
-          mimeType: MIME,
-          text: mediaOrigin ? playing(CARD) : CARD,
-          _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: mediaOrigin ? [mediaOrigin] : [] } } },
-        },
-      ],
-    }),
-  );
+  addCard(server, "dub-progress", "Dub progress", [CARD_URI, ...OLD_CARD_URIS], CARD, [], mediaOrigin);
 }

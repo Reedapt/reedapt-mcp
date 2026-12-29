@@ -4,7 +4,7 @@ const style = `[hidden] { display: none !important; }
 #drop { display: block; position: relative; margin-top: 12px; padding: 28px 16px; border: 1px dashed var(--soft); border-radius: 12px; text-align: center; cursor: pointer; }
 #drop:hover, #drop.over { border-color: var(--blue); }
 #drop:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
-#file { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+#file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 #drop strong { display: block; font-weight: 500; }
 #into, #hint { color: var(--soft); font-size: 13px; }
 #sending { margin-top: 12px; }
