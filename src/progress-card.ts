@@ -84,17 +84,22 @@ ${body}<ul id="dubs"></ul>
   const open = (url) => window.openai && window.openai.openExternal ? window.openai.openExternal({ href: url }) : request("ui/open-link", { url });
 
   // Links last an hour, so each press asks for a new one.
-  const link = async (d) => {
+  const file = async (d) => {
     const files = JSON.parse((await tool("get_dub_files", { dub_id: d.id })).content[0].text).files;
-    return (files.find((f) => f.kind === "dub") || files[0]).url;
+    return files.find((f) => f.kind === "dub") || files[0];
   };
+  const link = async (d) => (await file(d)).url;
   async function press(button, sorry, work) {
     button.disabled = true;
     el("note").textContent = "";
     try { await work(); } catch { el("note").textContent = sorry; }
     button.disabled = false;
   }
-  const download = (d, button) => press(button, "The download didn't open. Try again, or open the dub in Reedapt.", async () => open(await link(d)));
+  const download = (d, button) => press(button, "The download didn't open. Try again, or open the dub in Reedapt.", async () => {
+    const f = await file(d);
+    // The app shows the person this address first.
+    return open(f.open_url || f.url);
+  });
 
   const canPlay = document.documentElement.hasAttribute("data-plays");
   const isSound = (d) => /\\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i.test(d.name || "");
