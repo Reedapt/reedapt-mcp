@@ -84,11 +84,11 @@ ${body}<ul id="dubs"></ul>
   const open = (url) => window.openai && window.openai.openExternal ? window.openai.openExternal({ href: url }) : request("ui/open-link", { url });
 
   // Links last an hour, so each press asks for a new one.
-  const file = async (d) => {
+  const finished = async (d) => {
     const files = JSON.parse((await tool("get_dub_files", { dub_id: d.id })).content[0].text).files;
     return files.find((f) => f.kind === "dub") || files[0];
   };
-  const link = async (d) => (await file(d)).url;
+  const link = async (d) => (await finished(d)).url;
   async function press(button, sorry, work) {
     button.disabled = true;
     el("note").textContent = "";
@@ -96,7 +96,7 @@ ${body}<ul id="dubs"></ul>
     button.disabled = false;
   }
   const download = (d, button) => press(button, "The download didn't open. Try again, or open the dub in Reedapt.", async () => {
-    const f = await file(d);
+    const f = await finished(d);
     // The app shows the person this address first.
     return open(f.open_url || f.url);
   });
