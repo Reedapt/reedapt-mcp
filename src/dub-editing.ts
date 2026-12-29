@@ -3,7 +3,7 @@ import Reedapt, { APIError } from "reedapt";
 import { z } from "zod";
 import { ASK_FIRST, type Register, type TwoStep, WRITTEN_BY_OTHERS, changes, confirmArg, fromPeople } from "./confirm.js";
 import { FOLLOW } from "./progress.js";
-import { READS, addLineTools, run } from "./tools.js";
+import { READS, addLineTools, run, wordsOf } from "./tools.js";
 
 const id = (what: string) =>
   z
@@ -141,7 +141,7 @@ export function addDubEditingTools(server: Register, reedapt: () => Reedapt, two
             } catch (err) {
               if (err instanceof APIError && err.status < 500) throw err;
               throw new Error(
-                `The dubs may or may not have started (${err instanceof Error ? err.message : err}). Call this again with the same arguments and confirm: it won't start them twice.`,
+                `The dubs may or may not have started (${wordsOf(err)}). Call this again with the same arguments and confirm: it won't start them twice.`,
               );
             }
           },

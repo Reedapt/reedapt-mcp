@@ -16,7 +16,7 @@ const BROADCAST = [
 const CLIP = ["id", "title", "start_ms", "end_ms", "session_id", "session_title", "created_at"] as const;
 
 /** Parts of the tools for Live features that aren't out for everyone. */
-export const LIVE_EXTRAS = ["highlights", "questions", "traffic"] as const;
+export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts"] as const;
 export type LiveExtra = (typeof LIVE_EXTRAS)[number];
 export const isLiveExtra = (name: string): name is LiveExtra => (LIVE_EXTRAS as readonly string[]).includes(name);
 
@@ -30,6 +30,9 @@ const showBroadcast = (s: any) => ({
   ...(s?.id && s.original_language && { url: `${SITE}/${s.id}/${String(s.original_language).toLowerCase()}` }),
 });
 const showClip = (c: any) => ({ ...pick(c, CLIP), ...(c?.id && { url: `${SITE}/clip/${c.id}` }) });
+
+const PROFILE = ["display_name", "bio", "links", "profile_type"] as const;
+const showProfile = (p: any) => ({ ...pick(p, PROFILE), ...(p?.slug && { url: `${SITE}/@${p.slug}` }) });
 
 const PUBLIC = "Public. It is listed on Reedapt Live and anyone can see it.";
 const UNLISTED = "Not listed on Reedapt Live. Anyone with its link can still watch it.";
@@ -624,6 +627,78 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
           author: m.author?.display_name ?? null,
         }));
         return fromPeople(show === "held" ? { held: messages } : { taking_questions: found.open, questions: messages });
+      }),
+  );
+
+  if (extras.has("profile")) server.registerTool(
+    "get_profile",
+    {
+      title: "Read the Live profile",
+      description: "The person's public profile on Reedapt Live: name, description, links, and whether it is a person or an organization." + WRITTEN_BY_OTHERS,
+      annotations: READS,
+    },
+    () => run(async () => fromPeople({ profile: showProfile(await live().get("/me/profile")) })),
+  );
+
+  if (extras.has("profile")) server.registerTool(
+    "edit_profile",
+    {
+      title: "Change the Live profile",
+      description:
+        "Changes the words on the person's public profile on Reedapt Live. Only what you send changes, but `links` replaces all of them. The handle and the pictures are changed in Reedapt." + ASK_FIRST,
+      inputSchema: {
+        name: z.string().trim().min(1).max(120).optional(),
+        bio: z.string().trim().max(1000).optional().describe("The description. An empty text removes it."),
+        links: z
+          .array(z.object({ title: z.string().trim().min(1).max(40), url: z.string().trim().url().max(500).regex(/^https?:\/\//i, "Links must start with https://.") }))
+          .max(5)
+          .optional()
+          .describe("All the links to show, in order. An empty list removes them."),
+        profile_type: z.enum(["person", "organization"]).optional(),
+        confirm: confirmArg,
+      },
+      annotations: changes(true, true),
+    },
+    ({ name, bio, links, profile_type, confirm }) =>
+      run(async () => {
+        const edit = Object.fromEntries(Object.entries({ display_name: name, bio, links, profile_type }).filter(([, value]) => value !== undefined));
+        if (!Object.keys(edit).length) throw new Error("Say what to change: name, bio, links or profile_type.");
+        const api = live();
+        const { url, ...now } = showProfile(await api.get("/me/profile"));
+        const would = { action: "Change the public profile", profile: url, now: pick(now, Object.keys(edit)), after: edit, visibility: "Anyone can see it.", emails: "No email is sent." };
+        return twoStep("edit_profile", would, confirm, async () => ({ done: true, profile: showProfile(await api.send("PATCH", "/me/profile", edit)) }));
+      }),
+  );
+
+  if (extras.has("posts")) server.registerTool(
+    "write_post",
+    {
+      title: "Write a post",
+      description:
+        "Publishes a post on the person's Reedapt Live page: text, or a question with a poll. Followers are told. Up to 10 a day. Pictures are added in Reedapt." + ASK_FIRST,
+      inputSchema: {
+        text: z.string().trim().min(1).max(2000).describe("The post, or the poll's question."),
+        poll_options: z.array(z.string().trim().min(1).max(80)).min(2).max(5).optional().describe("Makes it a poll with these choices."),
+        allow_comments: z.boolean().default(true),
+        confirm: confirmArg,
+      },
+      annotations: changes(true, false),
+    },
+    ({ text, poll_options, allow_comments, confirm }) =>
+      run(async () => {
+        const api = live();
+        const would = {
+          action: poll_options ? "Publish a poll" : "Publish a post",
+          text,
+          ...(poll_options && { poll_options }),
+          comments: allow_comments ? "On" : "Off",
+          visibility: "Public at once on the person's Reedapt Live page.",
+          followers: "They get a notification.",
+        };
+        return twoStep("write_post", would, confirm, async () => ({
+          done: true,
+          post: pick(await api.send("POST", "/me/posts", { body: text, poll_options, comments_enabled: allow_comments }), ["id", "kind", "body", "options", "comments_enabled", "created_at"]),
+        }));
       }),
   );
 }

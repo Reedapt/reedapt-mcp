@@ -39,6 +39,8 @@
     "!dist/broadcast-dubbing.js",
     "!dist/progress.js",
     "!dist/progress-card.js",
+    "!dist/upload.js",
+    "!dist/upload-card.js",
     "README.md",
     "LICENSE",
     "skill"

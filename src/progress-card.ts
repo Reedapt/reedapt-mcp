@@ -1,5 +1,12 @@
+/** What another card adds to the page; its script runs inside the page's own, before the app is told it's ready. */
+interface Extra {
+  style?: string;
+  body?: string;
+  script?: string;
+}
+
 /** The progress card's page. It stands alone: no outside files, and it only talks to the app showing it. */
-export const CARD = `<!doctype html>
+export const cardPage = ({ style = "", body = "", script = "" }: Extra = {}): string => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -32,9 +39,9 @@ button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 #note:empty { display: none; }
 #note { padding-top: 12px; }
 @media (prefers-reduced-motion: reduce) { .bar div { transition: none; } }
-</style>
+${style}</style>
 <h1 id="title">Your dubs</h1>
-<ul id="dubs"></ul>
+${body}<ul id="dubs"></ul>
 <p id="note" role="status"></p>
 <script>
 (() => {
@@ -237,7 +244,7 @@ button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
     }
   });
 
-  request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "reedapt-dub-progress", version: "1.0.0" }, appCapabilities: {} })
+${script}  request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "reedapt-dub-progress", version: "1.0.0" }, appCapabilities: {} })
     .then((host) => {
       theme(host && host.hostContext && host.hostContext.theme);
       post({ method: "ui/notifications/initialized" });
@@ -248,3 +255,5 @@ button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 })();
 </script>
 </html>`;
+
+export const CARD = cardPage();
