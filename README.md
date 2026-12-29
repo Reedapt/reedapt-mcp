@@ -18,7 +18,7 @@ Add this address as a custom connector in your AI app, then sign in to Reedapt a
 https://mcp.reedapt.com/mcp
 ```
 
-Dubbing needs a paid plan. Live doesn't. Before it makes something public, shares a dub, or cancels a broadcast, the app shows you what will happen and waits for your yes. You start the broadcast yourself. It can't delete your work, buy anything, or see your password.
+Dubbing needs a paid plan. Live doesn't. Before it makes something public, shares a dub, or cancels or ends a broadcast, the app shows you what will happen and waits for your yes. Only you can turn on your camera and press Go live. It can't delete your work, buy anything, or see your password.
 
 ### Dubbing
 
@@ -49,11 +49,14 @@ Dubbing needs a paid plan. Live doesn't. Before it makes something public, share
 | `share` | Invite someone by email to a dub or a folder |
 | `download_folder` | One zip of a folder's finished dubs |
 
-### Setting up a broadcast
+### Going live
 
 | Tool | What it does |
 |---|---|
 | `get_live_plan` | Your Live plan, time left and how many languages it interprets into |
+| `go_live` | Get a broadcast ready to start now, with its title and languages |
+| `open_camera` | Show your camera in the chat, with a **Go live** button, in apps that allow it. Others get a link |
+| `end_broadcast` | End the broadcast on air |
 | `schedule_broadcast`, `change_scheduled_broadcast`, `cancel_scheduled_broadcast` | Announce a broadcast with its languages, move it, or call it off |
 | `list_scheduled_broadcasts`, `get_scheduled_broadcast` | What is coming up |
 

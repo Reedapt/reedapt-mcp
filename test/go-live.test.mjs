@@ -17,7 +17,7 @@ fake(() => ({
   "GET /dubs/job_1/files": { files: [{ kind: "dub", filename: "sermon.mp4", url: "https://files.example.com/a?sig=secret" }], expires_at: "2031-01-01T00:00:00Z" },
 }));
 
-const on = () => make({ liveExtras: ["go-live"] });
+const on = () => make({ liveExtras: ["go-live", "air-dub"] });
 const client = () => connect(ALL, on());
 const air = { dub_id: "job_1", title: "Sermon" };
 
@@ -36,7 +36,8 @@ test("offered only when switched on, and a dub on air needs both permissions", a
 
 test("the instructions say what can be done, and only when it can", () => {
   const ways = { drive: false, box: true };
-  assert.match(instructionsFor({ ...ways, goLive: true }), /use go_live.*air_dub/);
+  assert.match(instructionsFor({ ...ways, goLive: true, airDub: true }), /use go_live.*air_dub/);
+  assert.doesNotMatch(instructionsFor({ ...ways, goLive: true }), /air_dub/);
   assert.doesNotMatch(instructionsFor({ ...ways, goLive: true }), /starting or ending a broadcast/);
   assert.match(instructionsFor(ways), /starting or ending a broadcast/);
   assert.doesNotMatch(instructionsFor(ways), /go_live/);

@@ -16,13 +16,14 @@ const BROADCAST = [
 const CLIP = ["id", "title", "start_ms", "end_ms", "session_id", "session_title", "created_at"] as const;
 
 /** Parts of the tools for Live features that aren't out for everyone. */
-export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live", "camera"] as const;
+export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live", "camera", "air-dub"] as const;
 export type LiveExtra = (typeof LIVE_EXTRAS)[number];
 /** These show only to people their release reaches, so the team can try them while the connector is open to everyone. */
 export const EXTRA_RELEASES: Partial<Record<LiveExtra, string>> = {
   posts: "community-posts",
   "go-live": "connector-go-live",
   camera: "connector-go-live",
+  "air-dub": "connector-go-live",
 };
 export const isLiveExtra = (name: string): name is LiveExtra => (LIVE_EXTRAS as readonly string[]).includes(name);
 
