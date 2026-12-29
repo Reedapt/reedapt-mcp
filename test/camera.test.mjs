@@ -34,6 +34,8 @@ test("the box is offered only where it is switched on, and its own tools are kep
   const tools = Object.fromEntries((await c.listTools()).tools.map((t) => [t.name, t]));
   for (const name of ["send_camera", "check_camera", "end_camera"]) assert.deepEqual(tools[name]._meta.ui.visibility, ["app"], name);
   const page = (await c.readResource({ uri: tools.open_camera._meta.ui.resourceUri })).contents[0];
+  const old = (await c.readResource({ uri: "ui://reedapt/camera-1.html" })).contents[0];
+  assert.equal(old.text, page.text, "a chat opened before an update still gets the box");
   assert.deepEqual(page._meta.ui.permissions, { camera: {}, microphone: {} });
   const script = page.text.match(/<script>([\s\S]*)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(script));

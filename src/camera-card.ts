@@ -25,6 +25,7 @@ video { display: block; width: 100%; max-height: 420px; border-radius: 8px; back
 button { font: inherit; font-size: 13px; font-weight: 500; min-height: 36px; border: 0; border-radius: 999px; padding: 0 16px; cursor: pointer; background: var(--button); color: var(--on-button); }
 button.quiet { background: none; color: var(--text); padding: 0 10px; }
 button.quiet:hover { text-decoration: underline; }
+@media (pointer: coarse) { button { min-height: 44px; } }
 button:disabled { opacity: .6; cursor: default; }
 button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 [hidden] { display: none !important; }
@@ -124,7 +125,7 @@ button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
     } catch (e) {
       say(e.name === "NotFoundError" ? "No camera or microphone was found on this device."
         : e.name === "NotReadableError" ? "Another program is using your camera. Close it, then try again."
-        : "The camera wasn't allowed. Allow the camera and microphone in your browser and computer settings, then try again.", true);
+        : "The camera wasn't allowed. Allow the camera and microphone in your browser and device settings, then try again.", true);
       draw("off");
       return;
     }
