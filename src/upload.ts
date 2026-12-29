@@ -15,9 +15,9 @@ const OLD_UPLOAD_URIS = ["ui://reedapt/upload-4.html", "ui://reedapt/upload-3.ht
 const UPLOAD_PAGE = "https://dub.reedapt.com/upload";
 // On a dub, which box it came from.
 const BOX = "upload_box";
-const WRITES = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
+export const WRITES = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 /** For the card alone: the AI app isn't shown these tools. */
-const CARD_ONLY = { ui: { visibility: ["app"] }, "openai/visibility": "private", "openai/widgetAccessible": true };
+export const CARD_ONLY = { ui: { visibility: ["app"] }, "openai/visibility": "private", "openai/widgetAccessible": true };
 
 const boxId = z.string().uuid();
 const uploadId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
@@ -30,7 +30,7 @@ interface Signed {
 }
 
 /** The answer as data too, which is what a card reads. */
-async function forCard(work: () => Promise<Record<string, unknown>>) {
+export async function forCard(work: () => Promise<Record<string, unknown>>) {
   let value: Record<string, unknown> = {};
   const result = await run(async () => (value = await work()));
   return result.isError ? result : { ...result, structuredContent: value };

@@ -20,7 +20,11 @@ async function onAir(api: LiveApi) {
   return (await broadcasts(api)).find((s) => s.status === "live");
 }
 
-export function addGoLiveTools(server: Register, live: () => LiveApi, twoStep: TwoStep): void {
+/** Said instead where the app shows cards. */
+const START_HERE =
+  `Nothing is on air yet. If they are using their camera, call open_camera now: it shows a box in the chat with their camera and a Go live button. Also give the person ${GO_LIVE_PAGE} in full, in one short sentence, for when the box or its camera doesn't work, or they use streaming software; the title and languages are already set there too. It has to start within 2 hours. Their stream key is on that page: never ask for it.`;
+
+export function addGoLiveTools(server: Register, live: () => LiveApi, twoStep: TwoStep, camera = false): void {
   server.registerTool(
     "go_live",
     {
@@ -56,7 +60,7 @@ export function addGoLiveTools(server: Register, live: () => LiveApi, twoStep: T
           const ready = same ?? (await api.send("POST", "/me/scheduled-live", {
             title, description, scheduled_at: new Date(Date.now() + SOON).toISOString(), interpretation: languages,
           }));
-          return { done: true, on_air: false, go_live_page: GO_LIVE_PAGE, broadcast: showSchedule(ready), next: START_NOW };
+          return { done: true, on_air: false, go_live_page: GO_LIVE_PAGE, broadcast: showSchedule(ready), next: camera ? START_HERE : START_NOW };
         }, left);
       }),
   );

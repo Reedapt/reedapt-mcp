@@ -9,10 +9,10 @@ import { z } from "zod";
 import { addBroadcastDubTool } from "./broadcast-dubbing.js";
 import { type Register, type TwoStep, twoStepFor } from "./confirm.js";
 import { addDubEditingTools } from "./dub-editing.js";
-import { addCameraTest } from "./camera-test.js";
+import { addCameraTools } from "./camera.js";
 import { LiveApi } from "./live-api.js";
 import { addAirDubTool, addGoLiveTools } from "./go-live.js";
-import { type LiveExtra, addLiveTools } from "./live.js";
+import { type LiveExtra, EXTRA_RELEASES, addLiveTools } from "./live.js";
 import { addDubLibraryTools } from "./dub-library.js";
 import { instructionsFor, addSharedTools, dubOptions, makeServer, run, wordsOf } from "./tools.js";
 import { FOLLOW, addProgressTool } from "./progress.js";
@@ -234,6 +234,8 @@ export function makeHandler(config: HostedConfig): Handler {
   const metadataUrl = `${resource.origin}${metadataPath}${resource.pathname}`;
   // Which connections worked in the last minute and what each may do, by the token's hash.
   const working = new Map<string, { until: number; scopes: Scope[] }>();
+  // The extras that reach the person behind each connection, kept as long.
+  const reaching = new Map<string, { until: number; extras: Set<LiveExtra> }>();
   // And which were refused. A renewed connection has a new token, so this can't hold it back.
   const refused = new Map<string, number>();
   const remember = <T>(map: Map<string, T>, hash: string, value: T) => {
@@ -247,7 +249,7 @@ export function makeHandler(config: HostedConfig): Handler {
   const uploads = config.uploadOrigins?.length ? config.uploadOrigins : undefined;
   const never = () => undefined as never;
   const unasked: TwoStep = async () => undefined;
-  const goLive = extras.has("go-live");
+  const offersGoLive = extras.has("go-live");
   const needs = new Map<string, Scope[]>();
   const tools: Record<Scope, string[]> = {
     dubbing: namesOf((server) => {
@@ -262,8 +264,8 @@ export function makeHandler(config: HostedConfig): Handler {
     }),
     live: config.liveUrl ? namesOf((server) => {
       addLiveTools(server, never, unasked, extras);
-      if (goLive) addGoLiveTools(server, never, unasked);
-      if (extras.has("camera-test")) addCameraTest(server as McpServer);
+      if (offersGoLive) addGoLiveTools(server, never, unasked);
+      if (offersGoLive && extras.has("camera")) addCameraTools(server as McpServer, never);
     }) : [],
   };
   for (const [scope, names] of Object.entries(tools)) {
@@ -276,7 +278,7 @@ export function makeHandler(config: HostedConfig): Handler {
     }
   }
 
-  if (goLive && config.liveUrl) {
+  if (offersGoLive && config.liveUrl) {
     for (const name of namesOf((server) => addAirDubTool(server, never, never, unasked))) needs.set(name, ["dubbing", "live"]);
   }
 
@@ -331,6 +333,19 @@ export function makeHandler(config: HostedConfig): Handler {
       : (["dubbing"] as Scope[]);
     remember(working, hash, { until: Date.now() + CONNECTION_TTL, scopes });
     return scopes;
+  }
+
+  /** The extras switched on here that this person has. Unsure means without the ones still being released. */
+  async function extrasFor(token: string, api: LiveApi): Promise<Set<LiveExtra>> {
+    const gated = [...extras].filter((extra) => EXTRA_RELEASES[extra]);
+    if (!gated.length) return extras;
+    const hash = createHash("sha256").update(token).digest("hex");
+    const known = reaching.get(hash);
+    if (known && known.until > Date.now()) return known.extras;
+    const out = await api.get<{ releases?: string[] }>("/me/releases").then((r) => r.releases ?? [], () => undefined);
+    const has = new Set([...extras].filter((extra) => !EXTRA_RELEASES[extra] || out?.includes(EXTRA_RELEASES[extra])));
+    if (out) remember(reaching, hash, { until: Date.now() + CONNECTION_TTL, extras: has });
+    return has;
   }
 
   return async (request) => {
@@ -405,6 +420,9 @@ export function makeHandler(config: HostedConfig): Handler {
     });
     // Gemini never asks for a card's page, so an answer there mustn't send people looking for one.
     const cards = !/^Google\b/.test(request.headers.get("user-agent") ?? "");
+    const api = config.liveUrl && scopes.includes("live") ? new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`) : undefined;
+    const theirs = api ? await extrasFor(token, api) : new Set<LiveExtra>();
+    const goLive = theirs.has("go-live");
     const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive }));
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
@@ -422,14 +440,15 @@ export function makeHandler(config: HostedConfig): Handler {
         addDubLibraryTools(server, () => client, twoStep);
       }
     }
-    if (config.liveUrl && scopes.includes("live")) {
-      const api = new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`);
-      addLiveTools(server, () => api, twoStep, extras);
+    if (api) {
+      addLiveTools(server, () => api, twoStep, theirs);
       if (goLive) {
-        addGoLiveTools(server, () => api, twoStep);
+        // Where the app shows cards, the person can go live from one.
+        const camera = theirs.has("camera") && cards;
+        if (camera) addCameraTools(server, () => api);
+        addGoLiveTools(server, () => api, twoStep, camera);
         if (scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep);
       }
-      if (extras.has("camera-test") && cards) addCameraTest(server);
       if (broadcastDubbing && scopes.includes("dubbing")) {
         addBroadcastDubTool(server, () => client, () => api, twoStep, {
           downloadWait: config.downloadWait ?? MAX_WAIT_SECONDS * 1000,
