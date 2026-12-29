@@ -16,7 +16,7 @@ const BROADCAST = [
 const CLIP = ["id", "title", "start_ms", "end_ms", "session_id", "session_title", "created_at"] as const;
 
 /** Parts of the tools for Live features that aren't out for everyone. */
-export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live"] as const;
+export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live", "camera-test"] as const;
 export type LiveExtra = (typeof LIVE_EXTRAS)[number];
 export const isLiveExtra = (name: string): name is LiveExtra => (LIVE_EXTRAS as readonly string[]).includes(name);
 

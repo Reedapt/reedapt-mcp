@@ -142,3 +142,13 @@ test("an audio dub airs too, and the person is told viewers see a still picture"
   assert.match(would.picture, /still picture/);
   assert.equal(sent[0].body.source_url, "https://files.example.com/m");
 });
+
+test("the camera test is offered only where it is switched on, and asks the app for the camera", async () => {
+  assert.ok(!(await names(ALL, on())).includes("test_camera"));
+  const c = await connect(ALL, make({ liveExtras: ["camera-test"] }));
+  const tool = (await c.listTools()).tools.find((t) => t.name === "test_camera");
+  const page = (await c.readResource({ uri: tool._meta.ui.resourceUri })).contents[0];
+  assert.deepEqual(page._meta.ui.permissions, { camera: {}, microphone: {} });
+  const script = page.text.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+});
