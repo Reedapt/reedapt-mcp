@@ -35,6 +35,7 @@
     "!dist/lambda.js",
     "!dist/dub-editing.js",
     "!dist/live-api.js",
+    "!dist/camera-test.js",
     "!dist/live.js",
     "!dist/broadcast-dubbing.js",
     "!dist/progress.js",

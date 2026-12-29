@@ -9,6 +9,7 @@ import { z } from "zod";
 import { addBroadcastDubTool } from "./broadcast-dubbing.js";
 import { type Register, type TwoStep, twoStepFor } from "./confirm.js";
 import { addDubEditingTools } from "./dub-editing.js";
+import { addCameraTest } from "./camera-test.js";
 import { LiveApi } from "./live-api.js";
 import { addAirDubTool, addGoLiveTools } from "./go-live.js";
 import { type LiveExtra, addLiveTools } from "./live.js";
@@ -262,6 +263,7 @@ export function makeHandler(config: HostedConfig): Handler {
     live: config.liveUrl ? namesOf((server) => {
       addLiveTools(server, never, unasked, extras);
       if (goLive) addGoLiveTools(server, never, unasked);
+      if (extras.has("camera-test")) addCameraTest(server as McpServer);
     }) : [],
   };
   for (const [scope, names] of Object.entries(tools)) {
@@ -427,6 +429,7 @@ export function makeHandler(config: HostedConfig): Handler {
         addGoLiveTools(server, () => api, twoStep);
         if (scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep);
       }
+      if (extras.has("camera-test") && cards) addCameraTest(server);
       if (broadcastDubbing && scopes.includes("dubbing")) {
         addBroadcastDubTool(server, () => client, () => api, twoStep, {
           downloadWait: config.downloadWait ?? MAX_WAIT_SECONDS * 1000,
