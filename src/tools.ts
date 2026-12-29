@@ -37,9 +37,11 @@ Files: a direct download link, or a file your app can pass to the tool. Links to
 
 A dub uses one minute of the plan per minute of video, per language. Failed and cancelled dubs give theirs back. Don't guess prices or how long a dub will take; plans are at https://reedapt.com/pricing.
 
+Live: ask for the day, the time and the time zone, and which languages viewers should be able to hear. A scheduled broadcast is public at once. The person starts it themselves, at https://reedapt.live/go-live or from their streaming software. Interpretation uses the minutes of their Live plan, which are separate from dubbing minutes.
+
 Not possible from here: changing lip movement, dubbing with the person's own subtitle file (they can add one at https://dub.reedapt.com/upload), subtitles without a dub, deleting a finished dub, starting or ending a broadcast, billing and team members. For those, point to https://dub.reedapt.com or https://reedapt.live/studio.
 
-If a tool is missing, the person may not have allowed it when they connected Reedapt. They can disconnect and connect again to choose. NOT_AVAILABLE means the account doesn't have that feature yet: say so and don't retry.
+If a tool is missing, the person may not have allowed it when they connected Reedapt: they can disconnect and connect again to choose. Dubbing also needs a paid plan; Live doesn't. NOT_AVAILABLE means the account doesn't have that feature yet: say so and don't retry.
 
 Use only links and ids that the tools return. Never make one up.`;
 

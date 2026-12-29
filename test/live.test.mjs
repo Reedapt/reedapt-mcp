@@ -15,7 +15,8 @@ fake(() => ({
     settings: { on: true, from: "en", to: ["fr"], glossary: ["private"] }, plan: { id: "standard", left_minutes: 41.6 },
   },
   "GET /me/playlists": { playlists: [{ id: "p1", title: "Series", session_ids: ["b1"] }] },
-  "GET /sessions/b1/chapters": { chapters: [{ start_seconds: 0, title: "Old" }] },
+  "GET /sessions/b1/chapters": { source: "auto", chapters: [{ start_seconds: 0, title: "Old" }], duration_seconds: 600 },
+  "GET /sessions/b2/chapters": { source: "none", chapters: [] },
 }));
 
 const LIVE = [
@@ -114,6 +115,7 @@ test("scheduling is previewed, then done", async () => {
   seen.data["GET /me/scheduled-content"] = { items: [] };
   const { would, sent } = await twoSteps(await connect(), "schedule_broadcast", { title: "Sunday", starts_at: "2031-01-05T10:00:00+01:00" });
   assert.deepEqual([would.starts_at, would.starts_at_utc], ["2031-01-05T10:00:00+01:00", "2031-01-05T09:00:00.000Z"]);
+  assert.equal(would.starts, "Sunday, 5 January 2031 at 10:00 (UTC+01:00)");
   assert.match(would.going_live, /reedapt\.live\/go-live.*30 minutes before/);
   assert.match(would.visibility, /^Public/);
   assert.deepEqual(sent.map((c) => [c.method, c.path, c.body]), [
@@ -126,7 +128,7 @@ test("a broadcast is scheduled with its own languages", async () => {
   const args = { title: "Sunday", starts_at: "2031-01-05T09:00:00Z", spoken_language: "en", interpret_into: ["fr", "es"] };
   const { would, sent } = await twoSteps(await connect(), "schedule_broadcast", args);
   assert.deepEqual(would.interpretation, { from: "en", to: ["fr", "es"] });
-  assert.match(would.interpretation_note, /streaming software/);
+  assert.match(would.interpretation_note, /however the person starts it/);
   assert.deepEqual(sent.map((c) => c.body.interpretation), [{ from: "en", to: ["fr", "es"] }]);
 });
 
@@ -171,6 +173,9 @@ test("changing and cancelling a broadcast are previewed, then done", async () =>
   assert.equal(changed.would.from.title, "Sunday");
   assert.deepEqual(changed.sent.map((c) => [c.method, c.path, c.body]), [["PATCH", "/me/scheduled-content/s1", { title: "Easter" }]]);
   seen.calls = [];
+  const moved = await twoSteps(await connect(), "change_scheduled_broadcast", { schedule_id: "s1", starts_at: "2031-01-06T19:30:00Z" });
+  assert.equal(moved.would.to.starts, "Monday, 6 January 2031 at 19:30 (UTC)");
+  seen.calls = [];
   const cancelled = await twoSteps(await connect(), "cancel_scheduled_broadcast", { schedule_id: "s1" });
   assert.deepEqual(cancelled.sent.map((c) => [c.method, c.path]), [["POST", "/me/scheduled-content/s1/cancel"]]);
 });
@@ -187,6 +192,10 @@ test("an uploaded video, or a broadcast that is on, isn't changed or cancelled",
 test("editing a listed broadcast is previewed; an unlisted one is saved at once", async () => {
   const listed = await twoSteps(await connect(), "edit_broadcast", { broadcast_id: "b1", title: "New" });
   assert.deepEqual(listed.sent.map((c) => [c.method, c.path, c.body]), [["PATCH", "/sessions/b1", { title: "New" }]]);
+  assert.match(listed.would.visibility, /^Public/);
+  seen.calls = [];
+  const hidden = await twoSteps(await connect(), "edit_broadcast", { broadcast_id: "b1", listed: false });
+  assert.match(hidden.would.visibility, /^Not listed.*with its link/);
   seen.calls = [];
   const client = await connect();
   const quiet = await use(client, "edit_broadcast", { broadcast_id: "b2", title: "New" });
@@ -213,7 +222,8 @@ test("a playlist with videos is previewed before it is saved", async () => {
   assert.deepEqual(made.sent.map((c) => [c.method, c.path]), [["POST", "/me/playlists"]]);
   seen.calls = [];
   const edited = await twoSteps(await connect(), "save_playlist", { playlist_id: "p1", title: "Renamed", broadcast_ids: [] });
-  assert.deepEqual(edited.would.videos_removed, ["b1"]);
+  assert.deepEqual(edited.would.videos_removed, [{ id: "b1", title: "Last week" }]);
+  assert.deepEqual([edited.would.videos_before, edited.would.videos_after], [1, 0]);
   assert.deepEqual(edited.sent.map((c) => [c.method, c.path]), [
     ["PATCH", "/me/playlists/p1"],
     ["PUT", "/me/playlists/p1/items"],
@@ -221,6 +231,17 @@ test("a playlist with videos is previewed before it is saved", async () => {
   seen.calls = [];
   const empty = await use(await connect(), "save_playlist", { title: "Empty" });
   assert.equal(empty.value.done, true);
+});
+
+test("a playlist asked for twice is made once", async () => {
+  const { result, sent } = await twoSteps(await connect(), "save_playlist", { title: "Series", broadcast_ids: ["b1"] });
+  assert.equal(result.already_saved, true);
+  assert.deepEqual(sent, []);
+});
+
+test("a clip can't run past the end of the video", async () => {
+  await use(await connect(), "make_clip", { broadcast_id: "b1", title: "c", start_ms: 0, end_ms: 9000 });
+  assert.equal(writes()[0].body.video_ms, 601_000);
 });
 
 test("chapters on a listed broadcast are previewed; on an unlisted one they are saved at once", async () => {
@@ -233,6 +254,10 @@ test("chapters on a listed broadcast are previewed; on an unlisted one they are 
   const quiet = await use(await connect(), "set_chapters", { broadcast_id: "b2", chapters });
   assert.ok(!quiet.error && !quiet.value.needs_confirmation);
   assert.equal(writes().length, 1);
+  seen.calls = [];
+  seen.data["GET /sessions/b2/chapters"] = { source: "creator", chapters: [{ start_seconds: 0, title: "Mine" }] };
+  const written = await twoSteps(await connect(), "set_chapters", { broadcast_id: "b2", chapters });
+  assert.match(written.would.visibility, /^Not listed/);
 });
 
 test("private fields don't come back", async () => {
@@ -332,13 +357,17 @@ test("refusals are plain sentences", async () => {
     [503, { error: "temporarily_unavailable" }, /can't do that right now/],
     [500, { detail: "stack trace" }, /Something went wrong at Reedapt/],
     [400, { detail: "Titles are 1 to 255 characters" }, /Titles are/],
+    [403, { error: "too_many_scheduled" }, /already has 100 live broadcasts/],
+    [409, { error: "creator_not_found" }, /no profile on Reedapt Live yet/],
+    [422, { errors: [{ index: 2, message: "That time is past the end of the video" }] }, /^Error: That time is past the end of the video$/],
   ]) {
     seen.answers["GET /me/playlists"] = [status, body];
     const result = await use(client, "list_playlists");
     assert.ok(result.error);
     assert.match(result.text, expected);
-    assert.doesNotMatch(result.text, /stack trace|not_allowed|insufficient_scope|invalid_key/);
+    assert.doesNotMatch(result.text, /stack trace|not_allowed|insufficient_scope|invalid_key|_/);
   }
+  assert.match((await use(client, "get_chat_review", { broadcast_id: "nobody" })).text, /wasn't found on your account/);
 });
 
 test("the key is never in an answer or a log, and a write with no answer says so", async () => {
