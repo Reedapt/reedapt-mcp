@@ -112,3 +112,13 @@ test("Google Drive links are offered only where Reedapt can fetch them", async (
     assert.doesNotMatch(text, /YouTube, Google Drive/);
   }
 });
+
+test("an app that remembers a card's old address still gets the page", async () => {
+  const client = await open();
+  const read = async (uri) => (await client.readResource({ uri })).contents[0];
+  for (const card of ["upload", "dub-progress"]) {
+    const [now, before] = await Promise.all([read(`ui://reedapt/${card}-2.html`), read(`ui://reedapt/${card}-1.html`)]);
+    assert.equal(now.text, before.text);
+    assert.deepEqual(now._meta, before._meta);
+  }
+});

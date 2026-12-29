@@ -244,14 +244,26 @@ ${body}<ul id="dubs"></ul>
     }
   });
 
-${script}  request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "reedapt-dub-progress", version: "1.0.0" }, appCapabilities: {} })
-    .then((host) => {
-      theme(host && host.hostContext && host.hostContext.theme);
-      post({ method: "ui/notifications/initialized" });
-      const size = () => post({ method: "ui/notifications/size-changed", params: { height: Math.ceil(document.documentElement.getBoundingClientRect().height) } });
-      new ResizeObserver(size).observe(document.body);
-    })
-    .catch(() => {});
+${script}  // The app keeps the card hidden until this is answered, and may not be listening yet when the page loads.
+  let met = false;
+  const hello = (left) => {
+    if (met || !left) return;
+    request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "reedapt-dub-progress", version: "1.1.0" }, appCapabilities: {} })
+      .then((host) => {
+        if (met) return;
+        met = true;
+        theme(host && host.hostContext && host.hostContext.theme);
+        post({ method: "ui/notifications/initialized" });
+        const size = () => {
+          const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+          if (height) post({ method: "ui/notifications/size-changed", params: { height } });
+        };
+        new ResizeObserver(size).observe(document.body);
+      })
+      .catch(() => {});
+    setTimeout(hello, 1000, left - 1);
+  };
+  hello(30);
 })();
 </script>
 </html>`;
