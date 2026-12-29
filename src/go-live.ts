@@ -66,7 +66,7 @@ export function addGoLiveTools(server: Register, live: () => LiveApi, twoStep: T
     {
       title: "End a live broadcast",
       description:
-        "Ends the person's broadcast that is on air now, for everyone watching. It can't be started again; the recording is kept. If they stream from their own software, they should stop it there too. Leave broadcast_id out to end the one on air." +
+        "Ends the person's broadcast that is on air now, for everyone watching. It can't be started again. The recording of a live broadcast is kept; a video or dub that airs by itself leaves no replay when it is ended early. If they stream from their own software, tell them before they confirm to stop it there first: software that keeps sending can start a new broadcast. Leave broadcast_id out to end the one on air." +
         ASK_FIRST,
       inputSchema: { broadcast_id: broadcastId.optional(), confirm: confirmArg },
       annotations: changes(true, true),
@@ -78,18 +78,20 @@ export function addGoLiveTools(server: Register, live: () => LiveApi, twoStep: T
         if (!now) throw new Error("Nothing is on air on this account right now.");
         if (now.status === "ended") return { done: true, already_ended: true, broadcast: showBroadcast(now) };
         if (now.status !== "live") throw new Error("That broadcast isn't on air.");
+        const byItself = now.kind === "scheduled";
         const would = {
           action: "End this live broadcast",
           broadcast: now.title,
           broadcast_id: now.id,
           started_at: now.started_at,
-          effect: "It stops for everyone watching and can't be started again. The recording is kept.",
+          effect: `It stops for everyone watching and can't be started again. ${byItself ? "Ended early, it leaves no replay on their profile. The dub or video itself isn't deleted." : "The recording is kept."}`,
+          ...(!byItself && { streaming_software: "If they stream from their own software, they should stop it there first, or it can start a new broadcast." }),
           can_be_undone: false,
         };
         return twoStep("end_broadcast", would, confirm, async () => ({
           done: true,
           broadcast: showBroadcast(await api.send("POST", `/me/sessions/${now.id}/end`)),
-          next: "If the person streams from their own software, tell them to stop it there too.",
+          ...(!byItself && { next: "If the person streams from their own software, make sure it is stopped there too, or it can start a new broadcast." }),
         }));
       }),
   );

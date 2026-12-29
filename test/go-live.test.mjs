@@ -74,6 +74,19 @@ test("ending asks first, then ends the one on air", async () => {
   assert.equal(result.broadcast.status, "ended");
 });
 
+test("what ending does to the recording depends on what is on air", async () => {
+  const c = await client();
+  seen.data["GET /me/sessions"] = { sessions: [onAir] };
+  const camera = (await use(c, "end_broadcast", {})).value.would;
+  assert.match(camera.effect, /recording is kept/);
+  assert.match(camera.streaming_software, /stop it there first/);
+  seen.data["GET /me/sessions"] = { sessions: [{ ...onAir, kind: "scheduled" }] };
+  const airing = (await use(c, "end_broadcast", {})).value.would;
+  assert.match(airing.effect, /leaves no replay/);
+  assert.doesNotMatch(airing.effect, /recording is kept/);
+  assert.equal(airing.streaming_software, undefined);
+});
+
 test("ending with nothing on air changes nothing", async () => {
   assert.match((await use(await client(), "end_broadcast", {})).text, /Nothing is on air/);
   assert.equal(writes().length, 0);
