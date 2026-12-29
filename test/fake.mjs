@@ -42,7 +42,8 @@ export function fake(defaults) {
         }
         const url = new URL(req.url, base);
         const path = url.pathname.replace(/^\/(live|v1)/, "");
-        seen.calls.push({ method: req.method, path, query: url.search, headers: req.headers, body: body ? JSON.parse(body) : undefined });
+        if (path === "/me/releases") seen.releases = (seen.releases ?? 0) + 1;
+        else seen.calls.push({ method: req.method, path, query: url.search, headers: req.headers, body: body ? JSON.parse(body) : undefined });
         const route = `${req.method} ${path}`;
         const set = seen.answers[route];
         if (set === "hang") return;
@@ -63,7 +64,7 @@ export function fake(defaults) {
     seen.calls = [];
     seen.checks = 0;
     seen.answers = {};
-    seen.data = defaults();
+    seen.data = { "GET /me/releases": { releases: ["connector-live", "connector-go-live", "community-posts"] }, ...defaults() };
   });
 }
 
