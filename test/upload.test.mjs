@@ -130,3 +130,16 @@ test("each card's script runs: the two share one page, so a name used twice stop
   const { UPLOAD_CARD } = await import("../dist/upload-card.js");
   for (const page of [CARD, UPLOAD_CARD]) new Script(page.match(/<script>([\s\S]*)<\/script>/)[1]);
 });
+
+test("Gemini shows no cards, so it is given the upload page and never told of a box", async () => {
+  const handle = make({ uploadOrigins: ORIGINS });
+  const client = await connect(key("d"), (request) => {
+    request.headers.set("user-agent", "Google");
+    return handle(request);
+  });
+  assert.match(client.getInstructions(), /gives a link to upload it/);
+  const answer = await tool(client, "upload_from_device", { target_languages: ["fr"], has_permission: true });
+  assert.match(answer.content[0].text, /upload\?into=fr/);
+  assert.match(answer.content[0].text, /don't mention one/);
+  assert.doesNotMatch(answer.content[0].text, /refreshing/);
+});
