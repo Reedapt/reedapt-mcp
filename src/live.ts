@@ -8,7 +8,7 @@ import { READS, run } from "./tools.js";
 const TRANSCRIPT_PAGE = 200;
 const LIST_PAGE = 20;
 
-const SCHEDULE = ["id", "kind", "title", "description", "scheduled_at", "status", "session_id", "started_at", "ended_at", "failure_code", "interpretation"] as const;
+const SCHEDULE = ["id", "kind", "title", "description", "scheduled_at", "status", "session_id", "started_at", "ended_at", "failure_code", "interpretation", "air_when_ready"] as const;
 const BROADCAST = [
   "id", "title", "description", "status", "listed", "kind", "languages", "original_language", "started_at",
   "ended_at", "created_at", "recording_status", "views", "likes", "comments", "held_for_review",
@@ -16,7 +16,7 @@ const BROADCAST = [
 const CLIP = ["id", "title", "start_ms", "end_ms", "session_id", "session_title", "created_at"] as const;
 
 /** Parts of the tools for Live features that aren't out for everyone. */
-export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts"] as const;
+export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live"] as const;
 export type LiveExtra = (typeof LIVE_EXTRAS)[number];
 export const isLiveExtra = (name: string): name is LiveExtra => (LIVE_EXTRAS as readonly string[]).includes(name);
 
@@ -24,8 +24,8 @@ const SITE = "https://reedapt.live";
 const GO_LIVE =
   "The person starts it themselves, from https://reedapt.live/go-live or their streaming software, between 30 minutes before the start time and 2 hours after. Outside that it isn't counted as this broadcast. Their stream key is on that page: never ask for it.";
 
-const showSchedule = (s: any) => ({ ...pick(s, SCHEDULE), ...(s?.id && { url: `${SITE}/upcoming/${s.id}` }) });
-const showBroadcast = (s: any) => ({
+export const showSchedule = (s: any) => ({ ...pick(s, SCHEDULE), ...(s?.id && { url: `${SITE}/upcoming/${s.id}` }) });
+export const showBroadcast = (s: any) => ({
   ...pick(s, BROADCAST),
   ...(s?.id && s.original_language && { url: `${SITE}/${s.id}/${String(s.original_language).toLowerCase()}` }),
 });
@@ -34,26 +34,26 @@ const showClip = (c: any) => ({ ...pick(c, CLIP), ...(c?.id && { url: `${SITE}/c
 const PROFILE = ["display_name", "bio", "links", "profile_type"] as const;
 const showProfile = (p: any) => ({ ...pick(p, PROFILE), ...(p?.slug && { url: `${SITE}/@${p.slug}` }) });
 
-const PUBLIC = "Public. It is listed on Reedapt Live and anyone can see it.";
+export const PUBLIC = "Public. It is listed on Reedapt Live and anyone can see it.";
 const UNLISTED = "Not listed on Reedapt Live. Anyone with its link can still watch it.";
-const REMINDERS = "Followers and people who asked to be reminded may get an email. How many isn't known here.";
+export const REMINDERS = "Followers and people who asked to be reminded may get an email. How many isn't known here.";
 
-const broadcastId = id("The broadcast's id, from list_broadcasts.");
+export const broadcastId = id("The broadcast's id, from list_broadcasts.");
 const scheduleId = id("The scheduled broadcast's id, from list_scheduled_broadcasts.");
-const title = z.string().trim().min(1).max(255);
-const description = z.string().trim().max(5000);
+export const title = z.string().trim().min(1).max(255);
+export const description = z.string().trim().max(5000);
 const offset = z.number().int().min(0).default(0);
 const limit = z.number().int().min(1).max(100).default(LIST_PAGE);
 const ms = z.number().int().min(0);
 
 /** The languages Live hears and speaks. Live has the final word. */
 const language = z.enum(["ar", "de", "en", "es", "fr", "it", "ja", "ko", "pt", "ru", "zh"]);
-const spoken = language.describe("The language spoken in the broadcast. Live doesn't detect it: ask the person, but only when interpret_into is given.");
-const into = z
+export const spoken = language.describe("The language spoken in the broadcast. Live doesn't detect it: ask the person, but only when interpret_into is given.");
+export const into = z
   .array(language)
   .max(5)
   .describe("Languages to interpret it into live, as many as the plan allows (get_live_plan). An empty list airs the original alone. Leave out to follow the person's own interpretation settings.");
-const LANGUAGES_START = "These languages start with the broadcast, however the person starts it. They have nothing more to choose.";
+export const LANGUAGES_START = "These languages start with the broadcast, however the person starts it. They have nothing more to choose.";
 
 /** What the person's Live plan allows and has left. */
 async function plan(api: LiveApi) {
@@ -70,7 +70,7 @@ async function plan(api: LiveApi) {
 }
 
 /** Refuses languages the plan can't do before anything is shown, and says what is left. */
-async function checkPlan(api: LiveApi, to: string[] | undefined) {
+export async function checkPlan(api: LiveApi, to: string[] | undefined) {
   if (!to?.length) return {};
   const now = await plan(api);
   if (!now.interpretation_available) throw new Error("Live interpretation isn't available on this account right now. Leave the languages out.");
@@ -84,7 +84,7 @@ async function checkPlan(api: LiveApi, to: string[] | undefined) {
 }
 
 /** The languages as Live takes them, or undefined to leave them as they are. */
-function interpretation(from: string | undefined, to: string[] | undefined, now?: { from: string; to: string[] }) {
+export function interpretation(from: string | undefined, to: string[] | undefined, now?: { from: string; to: string[] }) {
   if (from === undefined && to === undefined) return undefined;
   const chosen = { from: from ?? now?.from, to: to ?? now?.to };
   if (!chosen.from) throw new Error("Say which language is spoken in the broadcast (spoken_language).");
@@ -98,25 +98,28 @@ async function scheduled(api: LiveApi, scheduleId: string): Promise<any> {
   return (await api.get(path(scheduleId))).schedule;
 }
 
-/** A live broadcast that can still be changed or cancelled. */
-async function upcomingLive(api: LiveApi, scheduleId: string): Promise<any> {
+const WAITING = ["awaiting_upload", "preparing", "ready_for_confirmation"];
+
+/** A broadcast that can still be changed or cancelled. `videos`: including a video that airs by itself. */
+async function upcomingLive(api: LiveApi, scheduleId: string, videos: boolean): Promise<any> {
   const schedule = await scheduled(api, scheduleId);
-  if (schedule.kind !== "live") throw new Error("That is an uploaded video set to air. Change it in Reedapt: connected apps can't.");
-  if (schedule.status === "live") throw new Error("That broadcast is live now. End it from Reedapt.");
+  if (videos && schedule.kind === "video" && WAITING.includes(schedule.status)) return schedule;
+  if (schedule.kind !== "live" && !videos) throw new Error("That is an uploaded video set to air. Change it in Reedapt: connected apps can't.");
+  if (schedule.status === "live") throw new Error(videos ? "That broadcast is live now. End it with end_broadcast." : "That broadcast is live now. End it from Reedapt.");
   if (schedule.status !== "scheduled" && schedule.status !== "cancelled") throw new Error("That broadcast is already over.");
   return schedule;
 }
 
-const future = (time: string) => {
+export const future = (time: string) => {
   if (Date.parse(time) <= Date.now()) throw new Error("The start time must be in the future.");
   return new Date(time).toISOString();
 };
 
-async function broadcasts(api: LiveApi): Promise<any[]> {
+export async function broadcasts(api: LiveApi): Promise<any[]> {
   return (await api.get("/me/sessions", { include: "scheduled" })).sessions ?? [];
 }
 
-async function ownBroadcast(api: LiveApi, broadcastId: string): Promise<any> {
+export async function ownBroadcast(api: LiveApi, broadcastId: string): Promise<any> {
   const found = (await broadcasts(api)).find((s) => s.id === broadcastId);
   if (!found) throw new Error("That broadcast wasn't found on your account.");
   return found;
@@ -239,7 +242,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
           throw new Error("Say what to change: title, description, starts_at or the languages.");
         }
         const scheduled_at = starts_at === undefined ? undefined : future(starts_at);
-        const now = await upcomingLive(api, schedule_id);
+        const now = await upcomingLive(api, schedule_id, extras.has("go-live"));
         if (now.status === "cancelled") throw new Error("That broadcast was cancelled.");
         const languages = interpretation(spoken_language, interpret_into, now.interpretation);
         const left = await checkPlan(api, languages?.to);
@@ -274,7 +277,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
     ({ schedule_id, confirm }) =>
       run(async () => {
         const api = live();
-        const now = await upcomingLive(api, schedule_id);
+        const now = await upcomingLive(api, schedule_id, extras.has("go-live"));
         if (now.status === "cancelled") return { done: true, already_cancelled: true };
         const would = {
           action: "Cancel a scheduled broadcast",

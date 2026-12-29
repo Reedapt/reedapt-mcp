@@ -89,6 +89,8 @@ export interface FileWays {
   box?: boolean;
   /** Whether the app shows cards. Without them upload_from_device gives a link. */
   cards?: boolean;
+  /** Whether a broadcast can be started, aired and ended from the chat. */
+  goLive?: boolean;
 }
 
 const PAGES = (drive?: boolean) =>
@@ -96,8 +98,13 @@ const PAGES = (drive?: boolean) =>
     ? "A Google Drive link to one video works when it is shared with Anyone with the link; if it is refused, tell the person to open Share in Google Drive and choose that. Links to YouTube and other pages that play a video don't work"
     : "Links to YouTube, Google Drive and other pages that play a video don't work";
 
+const WITH_GO_LIVE = INSTRUCTIONS.replace(
+  "The person starts it themselves, at https://reedapt.live/go-live or from their streaming software.",
+  "To go live now with a camera or streaming software, use go_live, then give the person its link: they press Go live. A finished dub can go on air by itself with air_dub, now or at a set time.",
+).replace("starting or ending a broadcast, ", "turning on the person's camera for them, ");
+
 /** The instructions, with what this deployment can take. */
-export const instructionsFor = ({ drive, box, cards = true }: FileWays): string => INSTRUCTIONS.replace(
+export const instructionsFor = ({ drive, box, cards = true, goLive }: FileWays): string => (goLive ? WITH_GO_LIVE : INSTRUCTIONS).replace(
   FILES,
   () => !box ? `Files: a direct download link, or a file your app can pass to the tool. ${PAGES(drive)}. For those, or a file you can't pass, send the person to https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.` :
   `Files: if the video is on the person's device and not in the chat yet, call upload_from_device: it ${cards ? "shows an upload box in the chat" : "gives a link to upload it, and this app can't show a box"}. Don't ask them to attach the file. If they already attached one your app can pass, or gave a direct download link, use dub_media. If they attached one you can't pass, use upload_from_device. ${PAGES(drive)}: ask for the original file and use upload_from_device. ${cards ? "If no box appears, the person can upload at https://dub.reedapt.com/upload. " : ""}Dubs made there appear in list_dubs.`,
