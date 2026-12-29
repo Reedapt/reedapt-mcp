@@ -22,6 +22,10 @@ const REFUSALS: Record<string, string> = {
   interpretation_closed: "Live interpretation isn't available on this account right now. Leave the languages out.",
   plan_languages: "That's more languages than this account's plan interprets into. Choose fewer.",
   too_many_requests: "Too many requests. Wait a minute, then try again.",
+  too_many_scheduled: "This account already has 100 live broadcasts coming up, the most it can have. One has to be cancelled first.",
+  creator_not_found: "This account has no profile on Reedapt Live yet. The person can set it up at https://reedapt.live/studio.",
+  invalid_cursor: "That cursor isn't valid. Call again without one.",
+  invalid_request: "Reedapt couldn't read that. Check the values, then try again.",
 };
 
 export const NOT_RELEASED = REFUSALS.not_released;
@@ -87,7 +91,7 @@ export class LiveApi {
     const code = [answer?.error, answer?.code].find((c) => typeof c === "string") as string | undefined;
     if (code && Object.hasOwn(REFUSALS, code)) throw new Error(REFUSALS[code]);
     if (status >= 400 && status < 500) {
-      const errors = Array.isArray(answer?.errors) ? answer.errors.map((e: unknown) => (typeof e === "string" ? e : JSON.stringify(e))) : [];
+      const errors = Array.isArray(answer?.errors) ? answer.errors.map((e: any) => (typeof e === "string" ? e : (e?.message ?? JSON.stringify(e)))) : [];
       if (typeof answer?.detail === "string") throw new Error(answer.detail);
       if (errors.length) throw new Error(errors.join(" "));
       if (status === 404) throw new Error("That wasn't found on your account.");
@@ -115,3 +119,11 @@ export const id = (what: string) =>
 export const when = z.iso
   .datetime({ offset: true })
   .describe("A date and time with its time zone, such as 2027-01-10T18:00:00+01:00. Ask the person their time zone if you don't know it.");
+
+const DAY = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+/** That time as a person would say it, with its weekday and zone, so that a wrong day or hour is noticed. */
+export function spelled(time: string): string {
+  const zone = time.slice(16).replace(/^[\d:.]*/, "");
+  return `${DAY.format(new Date(`${time.slice(0, 10)}T00:00:00Z`))} at ${time.slice(11, 16)} (${zone === "Z" ? "UTC" : `UTC${zone}`})`;
+}
