@@ -392,12 +392,14 @@ export function makeHandler(config: HostedConfig): Handler {
       fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.any([init!.signal!, late.signal]) }),
       defaultHeaders: { "User-Agent": `reedapt-connector/${VERSION}` },
     });
-    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads) }));
+    // Gemini never asks for a card's page, so an answer there mustn't send people looking for one.
+    const cards = !/^Google\b/.test(request.headers.get("user-agent") ?? "");
+    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards }));
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
       addDubTool(server, () => client, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks);
       addProgressTool(server, () => client, config.mediaOrigin);
-      if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin);
+      if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin, cards);
       addSharedTools(server, () => client, {
         maxWait: MAX_WAIT_SECONDS,
         testKeys: false,

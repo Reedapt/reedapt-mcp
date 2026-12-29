@@ -87,6 +87,8 @@ const FILES = /^Files: .+$/m;
 export interface FileWays {
   drive?: boolean;
   box?: boolean;
+  /** Whether the app shows cards. Without them upload_from_device gives a link. */
+  cards?: boolean;
 }
 
 const PAGES = (drive?: boolean) =>
@@ -95,10 +97,10 @@ const PAGES = (drive?: boolean) =>
     : "Links to YouTube, Google Drive and other pages that play a video don't work";
 
 /** The instructions, with what this deployment can take. */
-export const instructionsFor = ({ drive, box }: FileWays): string => INSTRUCTIONS.replace(
+export const instructionsFor = ({ drive, box, cards = true }: FileWays): string => INSTRUCTIONS.replace(
   FILES,
   () => !box ? `Files: a direct download link, or a file your app can pass to the tool. ${PAGES(drive)}. For those, or a file you can't pass, send the person to https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.` :
-  `Files: if the video is on the person's device and not in the chat yet, call upload_from_device: it shows an upload box in the chat. Don't ask them to attach the file. If they already attached one your app can pass, or gave a direct download link, use dub_media. If they attached one you can't pass, use upload_from_device. ${PAGES(drive)}: ask for the original file and use upload_from_device. If no box appears, the person can upload at https://dub.reedapt.com/upload. Dubs made there appear in list_dubs.`,
+  `Files: if the video is on the person's device and not in the chat yet, call upload_from_device: it ${cards ? "shows an upload box in the chat" : "gives a link to upload it, and this app can't show a box"}. Don't ask them to attach the file. If they already attached one your app can pass, or gave a direct download link, use dub_media. If they attached one you can't pass, use upload_from_device. ${PAGES(drive)}: ask for the original file and use upload_from_device. ${cards ? "If no box appears, the person can upload at https://dub.reedapt.com/upload. " : ""}Dubs made there appear in list_dubs.`,
 );
 
 /** What the person says about a dub, the same for a local file and a link. */
