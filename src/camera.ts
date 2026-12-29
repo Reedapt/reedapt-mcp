@@ -10,7 +10,9 @@ import { READS } from "./tools.js";
 import { CARD_ONLY, WRITES, forCard } from "./upload.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
-export const CAMERA_URI = "ui://reedapt/camera-1.html";
+export const CAMERA_URI = "ui://reedapt/camera-2.html";
+/** Chats opened before an update still ask for these. */
+const OLD_CAMERA_URIS = ["ui://reedapt/camera-1.html"];
 /** When a broadcast that was got ready is taken by the next one the person starts. */
 const EARLY = 30 * 60_000;
 const LATE = 2 * 3_600_000;
@@ -133,12 +135,14 @@ export function addCameraTools(server: McpServer, live: () => LiveApi): void {
       }),
   );
 
-  server.registerResource("camera", CAMERA_URI, { title: "Go live", mimeType: MIME }, async () => ({
-    contents: [{
-      uri: CAMERA_URI,
-      mimeType: MIME,
-      text: CAMERA_CARD,
-      _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] }, permissions: { camera: {}, microphone: {} } } },
-    }],
-  }));
+  [CAMERA_URI, ...OLD_CAMERA_URIS].forEach((uri, n) =>
+    server.registerResource(n ? `camera-old-${n}` : "camera", uri, { title: "Go live", mimeType: MIME }, async () => ({
+      contents: [{
+        uri,
+        mimeType: MIME,
+        text: CAMERA_CARD,
+        _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] }, permissions: { camera: {}, microphone: {} } } },
+      }],
+    })),
+  );
 }
