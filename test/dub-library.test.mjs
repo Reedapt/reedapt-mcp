@@ -63,3 +63,59 @@ test("someone else's folder and an unknown one are refused before anything is se
   assert.match((await use(c, "move_dubs", { dub_ids: ["job_1"], folder_id: "gone" })).text, /no folder/);
   assert.deepEqual(writes(), []);
 });
+
+const failed = { id: "job_9", name: "talk.mp4", status: "failed", target_language: "fr", duration_minutes: 12, error: { code: "PROCESSING_TIMEOUT", message: "It took too long." } };
+const usage = { unlimited: false, minutes_remaining: 40 };
+
+test("a failed dub is tried again only after its minutes are shown", async () => {
+  seen.answers["GET /dubs/job_9"] = [200, failed];
+  seen.answers["GET /usage"] = [200, usage];
+  seen.answers["POST /dubs/job_9/retry"] = [200, { ...failed, status: "queued", error: null }];
+  const { would, result: done } = await twoSteps(await client(), "retry_dub", { dub_id: "job_9" });
+  assert.deepEqual([would.minutes_needed, would.minutes_left, would.why_it_failed], [12, 40, "It took too long."]);
+  assert.equal(done.status, "queued");
+  assert.deepEqual(writes().map((w) => w.path), ["/dubs/job_9/retry"]);
+});
+
+test("a dub that didn't fail isn't tried again, and a refusal is passed on", async () => {
+  const c = await client();
+  seen.answers["GET /dubs/job_1"] = [200, { ...failed, id: "job_1", status: "completed" }];
+  assert.match((await use(c, "retry_dub", { dub_id: "job_1" })).text, /completed/);
+  assert.deepEqual(writes(), []);
+  seen.answers["GET /dubs/job_9"] = [200, failed];
+  seen.answers["GET /usage"] = [200, usage];
+  seen.answers["POST /dubs/job_9/retry"] = [409, { error: { code: "NO_SPEECH", message: "We couldn't hear anyone speaking." } }];
+  const { value } = await use(c, "retry_dub", { dub_id: "job_9" });
+  assert.match((await use(c, "retry_dub", { dub_id: "job_9", confirm: value.confirm })).text, /couldn't hear anyone/);
+});
+
+test("sharing names the person and what they can do first", async () => {
+  seen.answers["POST /folders/mine/share"] = [200, { email: "ada@example.com", role: "editor", email_sent: true, link: "https://dub.example.com/join/x" }];
+  const { would, result: done } = await twoSteps(await client(), "share", { folder_id: "mine", email: "Ada@Example.com", can_edit: true });
+  assert.deepEqual([would.folder, would.email, would.they_can], ["mine", "ada@example.com", "Open it and change it"]);
+  assert.equal(done.link, undefined);
+  assert.deepEqual(writes().map((w) => w.body), [{ email: "ada@example.com", role: "editor" }]);
+});
+
+test("a dub's link is handed over only when the email didn't go", async () => {
+  seen.answers["GET /dubs/job_1"] = [200, { ...failed, id: "job_1", status: "completed" }];
+  seen.answers["POST /dubs/job_1/share"] = [200, { email: "a@example.com", role: "viewer", email_sent: false, link: "https://dub.example.com/join/x" }];
+  const { result: done } = await twoSteps(await client(), "share", { dub_id: "job_1", email: "a@example.com" });
+  assert.equal(done.link, "https://dub.example.com/join/x");
+});
+
+test("sharing refuses both, neither, someone else's folder and an unfinished dub", async () => {
+  const c = await client();
+  const email = "a@example.com";
+  assert.match((await use(c, "share", { email })).text, /not both/);
+  assert.match((await use(c, "share", { email, dub_id: "job_1", folder_id: "mine" })).text, /not both/);
+  assert.match((await use(c, "share", { email, folder_id: "theirs" })).text, /someone else/);
+  seen.answers["GET /dubs/job_9"] = [200, failed];
+  assert.match((await use(c, "share", { email, dub_id: "job_9" })).text, /finished/);
+  assert.deepEqual(writes(), []);
+});
+
+test("a folder is downloaded as one file", async () => {
+  seen.answers["POST /folders/mine/download"] = [200, { status: "preparing", count: 2, waiting: 1 }];
+  assert.equal((await use(await client(), "download_folder", { folder_id: "mine" })).value.status, "preparing");
+});
