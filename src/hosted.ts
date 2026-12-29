@@ -45,6 +45,8 @@ export interface HostedConfig {
   logRequests?: boolean;
   /** OpenAI's proof that we own the domain, while a submission is under review. */
   openaiChallenge?: string;
+  /** The page a person is sent to when they open the address in a browser. */
+  page?: string;
   /** Milliseconds to wait for a download before handing back. */
   downloadWait?: number;
   /** Milliseconds a wait_for_dub call takes while the dub is running. */
@@ -354,6 +356,11 @@ export function makeHandler(config: HostedConfig): Handler {
       if (pathname === "/.well-known/openai-apps-challenge" && config.openaiChallenge) {
         return new Response(config.openaiChallenge, { headers: { "content-type": "text/plain" } });
       }
+    }
+    // Tools ask for JSON or an event stream, and have to be told to sign in instead.
+    if (config.page && request.method === "GET" && (pathname === "/" || pathname === resource.pathname)
+      && !request.headers.has("authorization") && /\btext\/html\b/.test(request.headers.get("accept") ?? "")) {
+      return new Response(null, { status: 302, headers: { location: config.page, "cache-control": "no-store" } });
     }
     if (pathname !== resource.pathname) return json(404, { error: "not_found" });
     const origin = request.headers.get("origin");

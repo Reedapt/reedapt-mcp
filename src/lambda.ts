@@ -31,6 +31,7 @@ const handle = makeHandler({
   uploadOrigins: (process.env.CONNECTOR_UPLOAD_ORIGINS || "").split(",").filter(Boolean),
   logRequests: true,
   openaiChallenge: process.env.OPENAI_APPS_CHALLENGE,
+  page: process.env.CONNECTOR_PAGE || undefined,
 });
 
 export async function handler(event: LoadBalancerEvent) {
