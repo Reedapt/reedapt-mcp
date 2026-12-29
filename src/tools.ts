@@ -39,7 +39,7 @@ A dub uses one minute of the plan per minute of video, per language. Failed and 
 
 Live: ask for the day, the time and the time zone, and which languages viewers should be able to hear. A scheduled broadcast is public at once. The person starts it themselves, at https://reedapt.live/go-live or from their streaming software. Interpretation uses the minutes of their Live plan, which are separate from dubbing minutes.
 
-Not possible from here: changing lip movement, dubbing with the person's own subtitle file (they can add one at https://dub.reedapt.com/upload), subtitles without a dub, deleting a finished dub, starting or ending a broadcast, billing and team members. For those, point to https://dub.reedapt.com or https://reedapt.live/studio.
+Not possible from here: changing lip movement, dubbing with the person's own subtitle file (they can add one at https://dub.reedapt.com/upload), subtitles without a dub, deleting a finished dub or a folder, sharing a dub or a folder with someone, starting or ending a broadcast, billing and team members. For those, point to https://dub.reedapt.com or https://reedapt.live/studio.
 
 If a tool is missing, the person may not have allowed it when they connected Reedapt: they can disconnect and connect again to choose. Dubbing also needs a paid plan; Live doesn't. NOT_AVAILABLE means the account doesn't have that feature yet: say so and don't retry.
 

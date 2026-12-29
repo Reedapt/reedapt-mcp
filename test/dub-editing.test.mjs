@@ -24,6 +24,7 @@ const on = () => make({ dubEditing: true });
 const EDITING = [
   "get_speakers", "list_voices", "change_speaker", "revoice_line", "dub_more_languages",
   "make_final_file", "get_final_file", "list_lines", "edit_lines",
+  "rename_dub", "list_folders", "list_folder_dubs", "save_folder", "move_dubs",
 ];
 const client = () => connect(ALL, on());
 

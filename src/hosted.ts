@@ -11,6 +11,7 @@ import { type Register, type TwoStep, twoStepFor } from "./confirm.js";
 import { addDubEditingTools } from "./dub-editing.js";
 import { LiveApi } from "./live-api.js";
 import { type LiveExtra, addLiveTools } from "./live.js";
+import { addDubLibraryTools } from "./dub-library.js";
 import { INSTRUCTIONS, addSharedTools, dubOptions, makeServer, run } from "./tools.js";
 import { FOLLOW, addProgressTool } from "./progress.js";
 import { VERSION } from "./version.js";
@@ -242,7 +243,10 @@ export function makeHandler(config: HostedConfig): Handler {
       addDubTool(server as McpServer, never, 0, 0);
       addProgressTool(server as McpServer, never);
       addSharedTools(server as McpServer, never, { maxWait: MAX_WAIT_SECONDS, testKeys: false });
-      if (config.dubEditing) addDubEditingTools(server, never, unasked);
+      if (config.dubEditing) {
+        addDubEditingTools(server, never, unasked);
+        addDubLibraryTools(server, never, unasked);
+      }
     }),
     live: config.liveUrl ? namesOf((server) => addLiveTools(server, never, unasked, extras)) : [],
   };
@@ -386,7 +390,10 @@ export function makeHandler(config: HostedConfig): Handler {
         hold: config.waitHold ?? WAIT_HOLD,
         finalFileTool: config.dubEditing,
       });
-      if (config.dubEditing) addDubEditingTools(server, () => client, twoStep);
+      if (config.dubEditing) {
+        addDubEditingTools(server, () => client, twoStep);
+        addDubLibraryTools(server, () => client, twoStep);
+      }
     }
     if (config.liveUrl && scopes.includes("live")) {
       const api = new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`);
