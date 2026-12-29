@@ -6,9 +6,9 @@ import { CARD } from "./progress-card.js";
 import { READS, run } from "./tools.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
-export const CARD_URI = "ui://reedapt/dub-progress-3.html";
+export const CARD_URI = "ui://reedapt/dub-progress-4.html";
 // Old chats, and apps that remember the tools, still ask for these: they get today's page.
-const OLD_CARD_URIS = ["ui://reedapt/dub-progress-2.html", "ui://reedapt/dub-progress-1.html"];
+const OLD_CARD_URIS = ["ui://reedapt/dub-progress-3.html", "ui://reedapt/dub-progress-2.html", "ui://reedapt/dub-progress-1.html"];
 export const MIME = "text/html;profile=mcp-app";
 
 /** Added to an answer that starts dubs. */
