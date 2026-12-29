@@ -5,6 +5,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { makeHandler } from "../dist/hosted.js";
+import { visible } from "../dist/tools.js";
 
 const GOOD = "rk_live_" + "a".repeat(32);
 const GONE = "rk_live_" + "b".repeat(32);
@@ -13,6 +14,7 @@ let checks = 0;
 let uploadStatus = "uploaded";
 let authDown = false;
 let dubStatus = "processing";
+let finishedAt = null;
 // A path the fake API answers this way instead: "hang", or an error status.
 let trouble = {};
 let recent = [];
@@ -34,6 +36,8 @@ before(async () => {
         if (authDown) return answer(500, {});
         return req.headers.authorization === `Bearer ${GOOD}` ? answer(200, { scope: "dubbing" }) : answer(401, {});
       }
+      // The look at how many dubs started lately, which every dub makes.
+      if (req.url === "/v1/dubs?limit=5&offset=0" || req.url === "/v1/dubs?limit=5") return answer(200, { data: recent, has_more: false });
       calls.push({ method: req.method, path: req.url, headers: req.headers, body: body ? JSON.parse(body) : undefined });
       const wrong = trouble[`${req.method} ${req.url}`];
       if (wrong === "hang") return;
@@ -42,7 +46,8 @@ before(async () => {
         return answer(wrong, { error: { code: wrong === 429 ? "RATE_LIMITED" : "INTERNAL", message: "no", request_id: "req_t" } });
       }
       if (req.url.startsWith("/v1/dubs?")) return answer(200, { data: recent, has_more: false });
-      if (req.url === "/v1/dubs/job_1") return answer(200, { id: "job_1", status: dubStatus });
+      if (req.url === "/v1/dubs/job_1") return answer(200, { id: "job_1", status: dubStatus, name: "Talk", target_language: "fr", completed_at: finishedAt });
+      if (req.method === "POST" && req.url === "/v1/dubs/job_1/cancel") return answer(200, {});
       const upload = { id: "up_1", filename: "a.mp4", size: 1, status: uploadStatus, part_size: 1, part_count: 1 };
       if (req.method === "POST" && req.url === "/v1/uploads") return answer(202, { ...upload, status: "fetching" });
       if (req.url === "/v1/uploads/up_1") return answer(200, { ...upload, error: uploadStatus === "failed" ? "not a video" : null });
@@ -71,6 +76,7 @@ beforeEach(() => {
   uploadStatus = "uploaded";
   authDown = false;
   dubStatus = "processing";
+  finishedAt = null;
   trouble = {};
   recent = [];
 });
@@ -254,6 +260,68 @@ test("a dub that failed isn't cancelled, which would delete it", async () => {
   await client.close();
 });
 
+test("a finished dub is never cancelled, even while its lines are being changed", async () => {
+  const client = await connect();
+  for (const [status, at] of [["completed", "2026-12-29T10:00:00"], ["processing", "2026-12-29T10:00:00"]]) {
+    dubStatus = status;
+    finishedAt = at;
+    const result = await client.callTool({ name: "cancel_dub", arguments: { dub_id: "job_1" } });
+    assert.ok(result.isError);
+    assert.match(result.content[0].text, /finished/);
+  }
+  assert.ok(!calls.some((c) => c.method === "POST"));
+  await client.close();
+});
+
+test("cancelling a running dub asks first", async () => {
+  const client = await connect();
+  const first = JSON.parse((await client.callTool({ name: "cancel_dub", arguments: { dub_id: "job_1" } })).content[0].text);
+  assert.equal(first.needs_confirmation, true);
+  assert.equal(first.would.name, "Talk");
+  assert.ok(!calls.some((c) => c.method === "POST"));
+  const second = await client.callTool({ name: "cancel_dub", arguments: { dub_id: "job_1", confirm: first.confirm } });
+  assert.ok(!second.isError, second.content[0].text);
+  assert.deepEqual(calls.filter((c) => c.method === "POST").map((c) => c.path), ["/v1/dubs/job_1/cancel"]);
+  await client.close();
+});
+
+test("many languages at once, or many dubs in an hour, ask first", async () => {
+  const client = await connect();
+  const start = async (args) => JSON.parse((await client.callTool({ name: "dub_media", arguments: { ...dub, media_url: "https://example.com/a.mp4", ...args } })).content[0].text);
+  const many = { target_languages: ["fr", "es", "de", "it"] };
+  const first = await start(many);
+  assert.equal(first.needs_confirmation, true);
+  assert.ok(!calls.some((c) => c.method === "POST"));
+  assert.equal((await start({ target_languages: ["fr", "es", "de", "ja"], confirm: first.confirm })).needs_confirmation, true, "a code fits only what was shown");
+  assert.ok((await start({ ...many, confirm: first.confirm })).dubs);
+
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString().slice(0, 19);
+  recent = [1, 5, 10, 20, 50].map((m, i) => ({ id: `job_${i}`, created_at: ago(m) }));
+  assert.equal((await start({})).needs_confirmation, true);
+  recent = [1, 5, 10, 20, 90].map((m, i) => ({ id: `job_${i}`, created_at: ago(m) }));
+  assert.ok((await start({})).dubs);
+  await client.close();
+});
+
+test("a slow download after a yes doesn't ask again", async () => {
+  uploadStatus = "fetching";
+  const client = await connect();
+  const start = async (args) => JSON.parse((await client.callTool({ name: "dub_media", arguments: { ...dub, target_languages: ["fr", "es", "de", "it"], ...args } })).content[0].text);
+  const { confirm } = await start({ media_url: "https://example.com/a.mp4" });
+  const waiting = await start({ media_url: "https://example.com/a.mp4", confirm });
+  assert.equal(waiting.status, "fetching_file");
+  uploadStatus = "uploaded";
+  assert.ok((await start({ upload_id: waiting.upload_id, confirm: waiting.confirm })).dubs);
+  await client.close();
+});
+
+test("words that can't be seen are taken out, and the ones languages need stay", () => {
+  const hidden = String.fromCodePoint(0xe0049, 0x200b, 0x202e, 0x2066, 0xfeff, 0x1b);
+  assert.deepEqual(visible({ a: [`Ta${hidden}lk\n\tone`], n: 1, none: null }), { a: ["Talk\n\tone"], n: 1, none: null });
+  const persian = "می\u200cخواهم 👨\u200d👩\u200d👧";
+  assert.equal(visible(persian), persian);
+});
+
 test("an attached file keeps a usable name", async () => {
   const client = await connect();
   const file = { download_url: "https://files.example.com/x", file_id: "f1", mime_type: "video/quicktime", file_name: "My clip" };
@@ -345,7 +413,7 @@ test("a wait looks once, pauses while the dub runs, and says when to check again
   assert.equal(calls.length, 1);
   dubStatus = "completed";
   calls = [];
-  assert.deepEqual(await wait(), { id: "job_1", status: "completed" });
+  assert.partialDeepStrictEqual(await wait(), { id: "job_1", status: "completed" });
   assert.equal(calls.length, 1);
   await client.close();
 });

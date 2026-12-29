@@ -18,7 +18,9 @@ Add this address as a custom connector in your AI app, then sign in to Reedapt a
 https://mcp.reedapt.com/mcp
 ```
 
-Dubbing needs a paid plan. Live doesn't. Before it makes something public, shares a dub, or cancels or ends a broadcast, the app shows you what will happen and waits for your yes. Only you can turn on your camera and press Go live. It can't delete your work, buy anything, or see your password.
+Dubbing needs a paid plan. Live doesn't. Use only this address: it is the only online connector Reedapt runs. Before it makes something public, shares a dub, starts many dubs, or cancels a dub or a broadcast, Reedapt tells the app what would happen and has it ask you first. Your AI app passes on your answer, so keep its own approval prompts on. Only you can turn on your camera and press Go live.
+
+What the app reads from Reedapt, such as a transcript or a title, goes to the company that makes the app. To stop an app, disconnect it in Reedapt under Settings, Connected apps. The connector can't delete your work, buy anything, or see your password.
 
 ### Dubbing
 

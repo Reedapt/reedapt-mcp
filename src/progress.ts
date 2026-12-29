@@ -3,7 +3,7 @@ import type Reedapt from "reedapt";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CARD } from "./progress-card.js";
-import { READS, run } from "./tools.js";
+import { READS, run, visible } from "./tools.js";
 
 // Apps keep a card's page by its address, so a changed page needs a new one.
 export const CARD_URI = "ui://reedapt/dub-progress-4.html";
@@ -80,7 +80,7 @@ export function addProgressTool(server: McpServer, reedapt: () => Reedapt, media
         dubs = rows.map(rowOf);
         return { dubs };
       });
-      return result.isError ? result : { ...result, structuredContent: { dubs } };
+      return result.isError ? result : { ...result, structuredContent: visible({ dubs }) };
     },
   );
 
