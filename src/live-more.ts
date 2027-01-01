@@ -3,7 +3,7 @@
 import type Reedapt from "reedapt";
 import { z } from "zod";
 import { ASK_FIRST, type Register, type TwoStep, WRITTEN_BY_OTHERS, changes, confirmArg, fromPeople } from "./confirm.js";
-import { type LiveExtra, PUBLIC, REMINDERS, broadcastId, description, ownBroadcast, title } from "./live.js";
+import { type LiveExtra, PUBLIC, REMINDERS, broadcastId, broadcasts, description, ownBroadcast, title } from "./live.js";
 import { LiveApi, id, pick } from "./live-api.js";
 import { READS, run } from "./tools.js";
 
@@ -168,13 +168,14 @@ function addRecapTools(server: Register, live: () => LiveApi, twoStep: TwoStep):
     ({ broadcast_id, summary, points, hidden, confirm }) =>
       run(async () => {
         const api = live();
-        const broadcast = await ownBroadcast(api, broadcast_id);
+        // An uploaded video or published dub isn't in the list: ask before changing it, as for a listed one.
+        const broadcast = (await broadcasts(api)).find((s) => s.id === broadcast_id);
         const save = async () => ({ done: true, recap: await api.send("PUT", `/sessions/${broadcast_id}/recap`, { summary, points, hidden }) });
-        if (hidden || !broadcast.listed) return save();
+        if (hidden || (broadcast && !broadcast.listed)) return save();
         const now = await api.get(`/sessions/${broadcast_id}/recap`);
         const would = {
           action: "Change a publicly listed replay's recap",
-          broadcast: broadcast.title,
+          broadcast: broadcast?.title,
           broadcast_id,
           from: pick(now, ["summary", "points", "hidden"]),
           to: { summary, points },
@@ -436,6 +437,7 @@ async function findComment(api: LiveApi, broadcastId: string, commentId: string)
 }
 
 function addCommentTools(server: Register, live: () => LiveApi, twoStep: TwoStep): void {
+  const videoId = id("The video's id: a broadcast_id from list_broadcasts or list_published_dubs, or a video's id from list_videos.");
   const commentId = z.string().regex(/^\d{1,19}$/, "Not an id.").describe("The comment's id, from list_comments.");
 
   server.registerTool(
@@ -443,13 +445,12 @@ function addCommentTools(server: Register, live: () => LiveApi, twoStep: TwoStep
     {
       title: "Read comments",
       description: "The comments on one of the person's videos. With replies_to, the replies to one comment." + WRITTEN_BY_OTHERS,
-      inputSchema: { broadcast_id: broadcastId, replies_to: commentId.optional(), sort: z.enum(["top", "newest"]).default("newest"), cursor },
+      inputSchema: { broadcast_id: videoId, replies_to: commentId.optional(), sort: z.enum(["top", "newest"]).default("newest"), cursor },
       annotations: READS,
     },
     ({ broadcast_id, replies_to, sort, cursor }) =>
       run(async () => {
         const api = live();
-        await ownBroadcast(api, broadcast_id);
         const found = replies_to
           ? await api.get(`/comments/${replies_to}/replies`, { cursor })
           : await api.get(`/sessions/${broadcast_id}/comments`, { sort, cursor });
@@ -468,17 +469,15 @@ function addCommentTools(server: Register, live: () => LiveApi, twoStep: TwoStep
       description:
         "Posts a public reply, in the person's name, to a comment on one of their videos. Use their words or words they have approved. Hiding or removing a comment is done in Reedapt." +
         ASK_FIRST,
-      inputSchema: { broadcast_id: broadcastId, comment_id: commentId, text: z.string().trim().min(1).max(2000), confirm: confirmArg },
+      inputSchema: { broadcast_id: videoId, comment_id: commentId, text: z.string().trim().min(1).max(2000), confirm: confirmArg },
       annotations: changes(false, false),
     },
     ({ broadcast_id, comment_id, text, confirm }) =>
       run(async () => {
         const api = live();
-        const broadcast = await ownBroadcast(api, broadcast_id);
         const comment = await findComment(api, broadcast_id, comment_id);
         const would = {
           action: "Reply to this comment",
-          video: broadcast.title,
           broadcast_id,
           comment_id,
           their_comment: comment.body,
