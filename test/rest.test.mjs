@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ALL, connect, fake, key, make, names, rpc, seen, twoSteps, use, writes } from "./fake.mjs";
 
-const RELEASES = ["connector-live", "connector-go-live", "next-broadcast", "live-redirect", "sermon-recaps", "replay-highlights", "reminder-emails", "live-alerts", "video-upload"];
+const RELEASES = ["connector-live", "connector-go-live", "connector-more", "next-broadcast", "live-redirect", "sermon-recaps", "replay-highlights", "reminder-emails", "live-alerts", "video-upload"];
 const session = { id: "b1", title: "Last week", status: "ended", original_language: "en", listed: true };
 const line = (n) => ({ line: n, start_ms: n * 1000, end_ms: n * 1000 + 800, speaker: "sp1", text: `Line ${n}` });
 const timeline = { dub_id: "d1", version: "v1", duration_ms: 9000, lines: [line(1), line(2), line(3)], speakers: [], original_sound_kept: [] };
@@ -32,6 +32,7 @@ fake(() => ({
 
 const EVERYTHING = {
   dubEditing: true,
+  dubExtraUsers: ["1"],
   dubExtras: ["line-editing"],
   liveExtras: ["go-live", "next-broadcast", "redirect", "recaps", "markers", "reminder-line", "alert-message", "notifications", "videos", "publish-dubs", "comments", "air-dub", "repeats", "thumbnails", "schedule-picture"],
 };
@@ -58,6 +59,15 @@ test("they follow the person's releases", async () => {
   seen.data["GET /me/releases"] = { releases: ["connector-live"] };
   const on = await names(ALL, make(EVERYTHING));
   for (const name of ["set_next_broadcast", "set_redirect", "set_alert_message", "publish_video", "publish_dub", "list_videos"]) assert.ok(!on.includes(name), name);
+});
+
+test("what is still being released reaches only the accounts chosen for it", async () => {
+  seen.data["GET /me/releases"] = { releases: RELEASES.filter((release) => release !== "connector-more") };
+  const others = await names(ALL, make({ ...EVERYTHING, dubExtraUsers: ["2"] }));
+  assert.deepEqual([...TIMELINE, ...LIVE, "air_dub", "set_broadcast_picture"].filter((name) => others.includes(name)), []);
+  assert.ok(others.includes("go_live") && others.includes("dub_media"));
+  const everyone = await names(key("d"), make({ ...EVERYTHING, dubExtraUsers: ["all"] }));
+  assert.ok(everyone.includes("get_timeline"));
 });
 
 test("a line moved at the same length saves; a new length is voiced only after a yes", async () => {

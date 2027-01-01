@@ -7,7 +7,7 @@ import { Script } from "node:vm";
 import { ALL, connect, fake, key, make, names, rpc, seen, twoSteps, use, writes } from "./fake.mjs";
 
 const SRT = "1\n00:00:01,000 --> 00:00:02,000\nBonjour\n";
-const RELEASES = ["connector-live", "connector-go-live", "live-collaborators", "replay-trim", "end-screens", "restreaming"];
+const RELEASES = ["connector-live", "connector-go-live", "connector-more", "live-collaborators", "replay-trim", "end-screens", "restreaming"];
 const session = { id: "b1", title: "Last week", description: "", status: "ended", original_language: "en", listed: true };
 const destination = { id: "r1", name: "Church YouTube", platform: "youtube", language: "en", video: true, enabled: false };
 
@@ -42,6 +42,7 @@ const EVERYTHING = {
   uploadOrigins: ["https://storage.example.com"],
   dubEditing: true,
   liveExtras: ["questions", "go-live", "collaborators", "trim", "end-screens", "restreaming", "moderation", "thumbnails"],
+  dubExtraUsers: ["1"],
   dubExtras: ["subtitles", "requests", "broadcast-upload"],
 };
 const STUDIO = [

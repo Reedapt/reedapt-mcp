@@ -29,6 +29,7 @@ const handle = makeHandler({
   liveExtras: (process.env.CONNECTOR_LIVE_EXTRAS || "").split(",").filter(isLiveExtra),
   // Such as "subtitles,requests,broadcast-upload,line-editing".
   dubExtras: (process.env.CONNECTOR_DUB_EXTRAS || "").split(",").filter(isDubExtra),
+  dubExtraUsers: (process.env.CONNECTOR_DUB_EXTRA_USERS || "").split(",").map((id) => id.trim()).filter(Boolean),
   mediaOrigin: process.env.CONNECTOR_MEDIA_ORIGIN || undefined,
   driveLinks: process.env.CONNECTOR_DRIVE_LINKS === "true",
   uploadOrigins: (process.env.CONNECTOR_UPLOAD_ORIGINS || "").split(",").filter(Boolean),

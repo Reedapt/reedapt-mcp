@@ -64,7 +64,7 @@ export function fake(defaults) {
     seen.calls = [];
     seen.checks = 0;
     seen.answers = {};
-    seen.data = { "GET /me/releases": { releases: ["connector-live", "connector-go-live", "community-posts"] }, ...defaults() };
+    seen.data = { "GET /me/releases": { releases: ["connector-live", "connector-go-live", "connector-more", "community-posts"] }, ...defaults() };
   });
 }
 

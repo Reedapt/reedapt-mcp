@@ -20,7 +20,7 @@ const CLIP = ["id", "title", "start_ms", "end_ms", "session_id", "session_title"
 export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live", "camera", "air-dub", "collaborators", "trim", "end-screens", "restreaming", "moderation", "thumbnails", "next-broadcast", "redirect", "recaps", "markers", "reminder-line", "alert-message", "notifications", "videos", "publish-dubs", "comments", "schedule-picture", "repeats"] as const;
 export type LiveExtra = (typeof LIVE_EXTRAS)[number];
 /** These show only to people their release reaches, so the team can try them while the connector is open to everyone. */
-export const EXTRA_RELEASES: Partial<Record<LiveExtra, string>> = {
+const EXTRA_RELEASES: Partial<Record<LiveExtra, string>> = {
   posts: "community-posts",
   "go-live": "connector-go-live",
   camera: "connector-go-live",
@@ -39,6 +39,10 @@ export const EXTRA_RELEASES: Partial<Record<LiveExtra, string>> = {
   "publish-dubs": "connector-go-live",
   repeats: "connector-go-live",
 };
+// Everything from here on is still being released to connected apps, whatever its own release says.
+const MORE: readonly LiveExtra[] = LIVE_EXTRAS.slice(LIVE_EXTRAS.indexOf("air-dub"));
+/** The releases a person needs, all of them, before they see an extra. */
+export const releasesFor = (extra: LiveExtra): string[] => [EXTRA_RELEASES[extra], MORE.includes(extra) ? "connector-more" : undefined].filter((r) => r !== undefined);
 export const isLiveExtra = (name: string): name is LiveExtra => (LIVE_EXTRAS as readonly string[]).includes(name);
 
 const SITE = "https://reedapt.live";

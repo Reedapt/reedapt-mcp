@@ -18,7 +18,7 @@ import { addStudioTools } from "./live-studio.js";
 import { addMoreLiveTools, addPublishDubTools, addPublishVideoTool } from "./live-more.js";
 import { attachedFile } from "./picture.js";
 import { addAirDubTool, addGoLiveTools } from "./go-live.js";
-import { type LiveExtra, EXTRA_RELEASES, addLiveTools } from "./live.js";
+import { type LiveExtra, addLiveTools, releasesFor } from "./live.js";
 import { addDubLibraryTools } from "./dub-library.js";
 import { instructionsFor, addSharedTools, dubOptions, makeServer, run, wordsOf } from "./tools.js";
 import { FOLLOW, addProgressTool } from "./progress.js";
@@ -39,6 +39,8 @@ export interface HostedConfig {
   dubEditing?: boolean;
   /** Dubbing features not switched on everywhere yet; their tools and fields are left out unless named here. */
   dubExtras?: readonly DubExtra[];
+  /** Whose connections get them: account ids, or "all". Left out, nobody's. */
+  dubExtraUsers?: readonly string[];
   /** Offers dubbing a finished Live broadcast, to connections with both permissions. */
   broadcastDubbing?: boolean;
   /** Live features not everyone has yet; their tools are left out unless named here. */
@@ -286,6 +288,7 @@ export function makeHandler(config: HostedConfig): Handler {
   const unasked: TwoStep = async () => undefined;
   const offersGoLive = extras.has("go-live");
   const dubExtras = new Set(config.dubExtras ?? []);
+  const dubExtraUsers = new Set(config.dubExtraUsers ?? []);
   const subtitles = dubExtras.has("subtitles");
   const requests = Boolean(config.dubEditing) && dubExtras.has("requests");
   const lineEditing = Boolean(config.dubEditing) && dubExtras.has("line-editing");
@@ -392,13 +395,13 @@ export function makeHandler(config: HostedConfig): Handler {
 
   /** The extras switched on here that this person has. Unsure means without the ones still being released. */
   async function extrasFor(token: string, api: LiveApi): Promise<Set<LiveExtra>> {
-    const gated = [...extras].filter((extra) => EXTRA_RELEASES[extra]);
+    const gated = [...extras].filter((extra) => releasesFor(extra).length);
     if (!gated.length) return extras;
     const hash = createHash("sha256").update(token).digest("hex");
     const known = reaching.get(hash);
     if (known && known.until > Date.now()) return known.extras;
     const out = await api.get<{ releases?: string[] }>("/me/releases").then((r) => r.releases ?? [], () => undefined);
-    const has = new Set([...extras].filter((extra) => !EXTRA_RELEASES[extra] || out?.includes(EXTRA_RELEASES[extra])));
+    const has = new Set([...extras].filter((extra) => releasesFor(extra).every((release) => out?.includes(release))));
     if (out) remember(reaching, hash, { until: Date.now() + CONNECTION_TTL, extras: has });
     return has;
   }
@@ -485,12 +488,14 @@ export function makeHandler(config: HostedConfig): Handler {
     const api = config.liveUrl && scopes.includes("live") ? new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`) : undefined;
     const theirs = api ? await extrasFor(token, api) : new Set<LiveExtra>();
     const goLive = theirs.has("go-live");
-    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive, airDub: goLive && theirs.has("air-dub") && scopes.includes("dubbing"), subtitles, ownVideo: Boolean(broadcastUpload) && goLive && cards && scopes.includes("dubbing") }));
+    const dubMore = dubExtraUsers.has("all") || dubExtraUsers.has(user.replace(/^user:/, ""));
+    const ownSubtitles = subtitles && dubMore;
+    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive, airDub: goLive && theirs.has("air-dub") && scopes.includes("dubbing"), subtitles: ownSubtitles, ownVideo: Boolean(broadcastUpload) && dubMore && goLive && cards && scopes.includes("dubbing") }));
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
-      addDubTool(server, () => client, twoStep, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks, subtitles);
+      addDubTool(server, () => client, twoStep, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks, ownSubtitles);
       addProgressTool(server, () => client, config.mediaOrigin);
-      if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin, cards, subtitles);
+      if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin, cards, ownSubtitles);
       addSharedTools(server, () => client, {
         maxWait: MAX_WAIT_SECONDS,
         testKeys: false,
@@ -502,8 +507,8 @@ export function makeHandler(config: HostedConfig): Handler {
         addDubEditingTools(server, () => client, twoStep);
         addDubLibraryTools(server, () => client, twoStep);
       }
-      if (requests) addRequestTools(server, () => client, twoStep);
-      if (lineEditing) addDubLineTools(server, () => client, twoStep);
+      if (requests && dubMore) addRequestTools(server, () => client, twoStep);
+      if (lineEditing && dubMore) addDubLineTools(server, () => client, twoStep);
     }
     if (api) {
       addLiveTools(server, () => api, twoStep, theirs);
@@ -517,7 +522,7 @@ export function makeHandler(config: HostedConfig): Handler {
         if (theirs.has("videos")) addPublishVideoTool(server, () => api, twoStep);
         if (theirs.has("publish-dubs") && scopes.includes("dubbing")) addPublishDubTools(server, () => client, () => api, twoStep);
         if (theirs.has("air-dub") && scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep, theirs.has("repeats"));
-        if (broadcastUpload && cards && scopes.includes("dubbing")) addBroadcastUploadTools(server, () => client, () => api, twoStep, twoStepFor(user), broadcastUpload);
+        if (broadcastUpload && dubMore && cards && scopes.includes("dubbing")) addBroadcastUploadTools(server, () => client, () => api, twoStep, twoStepFor(user), broadcastUpload);
       }
       if (broadcastDubbing && scopes.includes("dubbing")) {
         addBroadcastDubTool(server, () => client, () => api, twoStep, {
