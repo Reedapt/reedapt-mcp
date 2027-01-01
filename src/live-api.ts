@@ -36,6 +36,18 @@ const REFUSALS: Record<string, string> = {
   invalid_profile: "Reedapt Live couldn't take that profile. Check the name, the description and the links.",
   invalid_cursor: "That cursor isn't valid. Call again without one.",
   invalid_request: "Reedapt couldn't read that. Check the values, then try again.",
+  // Replay trims.
+  edit_in_progress: "An earlier trim of this video is still being made. Try again when it's done.",
+  edit_limit: "This video has been edited as often as it can be today. Try again tomorrow.",
+  invalid_ranges: "Those parts can't be kept. Each needs to be at least a second, inside the video, without overlapping.",
+  too_long: "Videos over 6 hours can't be edited.",
+  live_now: "That broadcast is still on air.",
+  not_ready: "That video isn't ready to be edited yet.",
+  private: "A private video can't be edited.",
+  taken_down: "That video was taken down, so it can't be changed.",
+  // Collaborators.
+  too_many: "A broadcast can have up to 4 collaborators.",
+  self: "The person is already on their own broadcast: leave them out.",
 };
 
 export const NOT_RELEASED = REFUSALS.not_released;
@@ -55,6 +67,12 @@ export class LiveApi {
 
   get<T = any>(path: string, query?: Query): Promise<T> {
     return this.send<T>("GET", path, undefined, query);
+  }
+
+  upload<T = any>(path: string, bytes: Uint8Array, type: "image/png" | "image/jpeg"): Promise<T> {
+    const form = new FormData();
+    form.set("file", new Blob([new Uint8Array(bytes)], { type }), type === "image/png" ? "picture.png" : "picture.jpg");
+    return this.send<T>("POST", path, form);
   }
 
   send<T = any>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
@@ -79,9 +97,10 @@ export class LiveApi {
         headers: {
           authorization: `Bearer ${this.token}`,
           "user-agent": this.userAgent,
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          // fetch sets a form's own content type.
+          ...(body === undefined || body instanceof FormData ? {} : { "content-type": "application/json" }),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
         // A redirect would carry the key somewhere else.
         redirect: "error",
         signal: AbortSignal.any([AbortSignal.timeout(TIMEOUT), this.late]),

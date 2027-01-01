@@ -5,6 +5,7 @@ import { APIError } from "reedapt";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { call } from "./dub-editing.js";
+import { ownSubtitles, srtFields, subtitleArgs } from "./dub-extras.js";
 import { type Row, addCard, rowOf } from "./progress.js";
 import { READS, dubOptions, run, visible } from "./tools.js";
 import { UPLOAD_CARD } from "./upload-card.js";
@@ -41,7 +42,7 @@ async function dubsOf(reedapt: Reedapt, box: string): Promise<Row[]> {
   return recent.filter((d) => d.metadata?.[BOX] === box).map(rowOf);
 }
 
-export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origins: readonly string[], mediaOrigin?: string, cards = true): void {
+export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origins: readonly string[], mediaOrigin?: string, cards = true, subtitles = false): void {
   server.registerTool(
     "upload_from_device",
     {
@@ -51,6 +52,7 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
         : "Shows a box in the chat where the person chooses a video or audio file from their computer or phone. The dub starts by itself once the file is uploaded, and the box then shows its progress. Use it whenever the file is on their device and not in the chat yet, instead of asking them to attach it, or when they attached one you can't pass to dub_media. Settle the languages and the permission first, and check get_usage: a dub uses one minute of the plan per minute of video, per language. Call it once per file.",
       inputSchema: {
         ...dubOptions,
+        ...(subtitles && subtitleArgs),
         has_permission: z
           .boolean()
           .describe("True only when the person has said they own this recording, or may dub it and the voices in it. Ask them if they haven't said."),
@@ -58,12 +60,13 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
       annotations: READS,
       _meta: { ui: { resourceUri: UPLOAD_URI }, "ui/resourceUri": UPLOAD_URI, "openai/outputTemplate": UPLOAD_URI, "openai/widgetAccessible": true },
     },
-    async ({ has_permission, ...options }) => {
+    async ({ has_permission, subtitles: own, subtitles_are, ...chosen }) => {
       let upload: Record<string, unknown> = {};
       const result = await run(async () => {
         if (!has_permission) {
           throw new Error("Ask the person to confirm they own this recording, or have permission to dub it and the voices in it.");
         }
+        const options = { ...chosen, ...ownSubtitles(own, subtitles_are, chosen.target_languages) };
         // Said now, not after a long upload.
         const [{ target_languages: offered }, usage] = await Promise.all([reedapt().languages.list(), reedapt().usage.retrieve()]);
         const missing = options.target_languages.filter((code) => !offered.includes(code.toLowerCase().split("-")[0]!));
@@ -78,6 +81,7 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
         return {
           status: "waiting_for_file",
           upload_page: page,
+          ...(own !== undefined && { your_subtitles: "The box carries the subtitles. The upload_page doesn't: there the person adds the subtitle file themselves." }),
           next: !cards
             ? "This app can't show an upload box, so don't mention one. Give the person the upload_page link in full: it opens in Reedapt with the language already chosen, and they start the dub there." +
               (others.length ? " The page starts one language; once that dub is ready you can add the others with dub_more_languages if you have it." : "") +
@@ -129,7 +133,7 @@ export function addUploadTools(server: McpServer, reedapt: () => Reedapt, origin
         upload_id: uploadId,
         parts: z.array(z.object({ part_number: z.number().int().positive(), etag: z.string().min(1).max(128) })).min(1).max(1000),
         box: boxId,
-        options: z.object(dubOptions),
+        options: z.object({ ...dubOptions, ...(subtitles && srtFields) }),
       },
       annotations: WRITES,
       _meta: CARD_ONLY,

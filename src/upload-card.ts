@@ -1,6 +1,6 @@
 import { cardPage } from "./progress-card.js";
 
-const style = `[hidden] { display: none !important; }
+export const style = `[hidden] { display: none !important; }
 #drop { display: block; position: relative; margin-top: 12px; padding: 28px 16px; border: 1px dashed var(--soft); border-radius: 12px; text-align: center; cursor: pointer; }
 #drop:hover, #drop.over { border-color: var(--blue); }
 #drop:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
@@ -17,7 +17,7 @@ const style = `[hidden] { display: none !important; }
 @media (pointer: coarse) { #hint { display: none; } }
 `;
 
-const body = `<section id="upload" hidden>
+export const body = `<section id="upload" hidden>
 <p id="into"></p>
 <label id="drop"><input id="file" type="file" accept="video/*,audio/*,.mkv,.m4a,.flac" aria-describedby="hint"><strong>Choose a video or audio file</strong><span id="hint">or drop it here</span></label>
 <div id="sending" hidden>
@@ -30,7 +30,7 @@ const body = `<section id="upload" hidden>
 </section>
 `;
 
-const script = `
+export const script = `
   // The upload: the file goes straight from here to storage, in parts.
   const AT_ONCE = 4, TRIES = 5;
   let job = null, box = "", pageUrl = "", file = null, busy = false;

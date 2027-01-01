@@ -1,5 +1,6 @@
 // Runs the online connector on AWS Lambda behind the load balancer.
 import { makeHandler } from "./hosted.js";
+import { isDubExtra } from "./dub-extras.js";
 import { isLiveExtra } from "./live.js";
 
 interface LoadBalancerEvent {
@@ -26,6 +27,8 @@ const handle = makeHandler({
   broadcastDubbing: process.env.CONNECTOR_BROADCAST_DUBBING === "true",
   // Such as "highlights,questions,traffic", as each is released to everyone.
   liveExtras: (process.env.CONNECTOR_LIVE_EXTRAS || "").split(",").filter(isLiveExtra),
+  // Such as "subtitles,requests,broadcast-upload".
+  dubExtras: (process.env.CONNECTOR_DUB_EXTRAS || "").split(",").filter(isDubExtra),
   mediaOrigin: process.env.CONNECTOR_MEDIA_ORIGIN || undefined,
   driveLinks: process.env.CONNECTOR_DRIVE_LINKS === "true",
   uploadOrigins: (process.env.CONNECTOR_UPLOAD_ORIGINS || "").split(",").filter(Boolean),

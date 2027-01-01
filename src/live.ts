@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { ASK_FIRST, Register, TwoStep, WRITTEN_BY_OTHERS, changes, confirmArg, fromPeople } from "./confirm.js";
 import { LiveApi, id, page, pick, spelled, when } from "./live-api.js";
+import { pictureArgs, pictureFrom, savePicture } from "./picture.js";
 import { READS, run } from "./tools.js";
 
 const TRANSCRIPT_PAGE = 200;
@@ -16,7 +17,7 @@ const BROADCAST = [
 const CLIP = ["id", "title", "start_ms", "end_ms", "session_id", "session_title", "created_at"] as const;
 
 /** Parts of the tools for Live features that aren't out for everyone. */
-export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live", "camera", "air-dub"] as const;
+export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live", "camera", "air-dub", "collaborators", "trim", "end-screens", "restreaming", "moderation", "thumbnails"] as const;
 export type LiveExtra = (typeof LIVE_EXTRAS)[number];
 /** These show only to people their release reaches, so the team can try them while the connector is open to everyone. */
 export const EXTRA_RELEASES: Partial<Record<LiveExtra, string>> = {
@@ -24,6 +25,10 @@ export const EXTRA_RELEASES: Partial<Record<LiveExtra, string>> = {
   "go-live": "connector-go-live",
   camera: "connector-go-live",
   "air-dub": "connector-go-live",
+  collaborators: "live-collaborators",
+  trim: "replay-trim",
+  "end-screens": "end-screens",
+  restreaming: "restreaming",
 };
 export const isLiveExtra = (name: string): name is LiveExtra => (LIVE_EXTRAS as readonly string[]).includes(name);
 
@@ -191,16 +196,19 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
         starts_at: when,
         spoken_language: spoken.optional(),
         interpret_into: into.optional(),
+        ...(extras.has("thumbnails") && pictureArgs),
         confirm: confirmArg,
       },
       annotations: changes(false, false),
+      ...(extras.has("thumbnails") && { _meta: { "openai/fileParams": ["picture"] } }),
     },
-    ({ title, description = "", starts_at, spoken_language, interpret_into, confirm }) =>
+    ({ title, description = "", starts_at, spoken_language, interpret_into, picture, picture_url, confirm }) =>
       run(async () => {
         const api = live();
         const at = future(starts_at);
         const languages = interpretation(spoken_language, interpret_into);
         const left = await checkPlan(api, languages?.to);
+        const cover = pictureFrom(picture, picture_url);
         const would = {
           action: "Schedule a live broadcast",
           title,
@@ -209,6 +217,7 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
           starts_at,
           starts_at_utc: at,
           ...(languages && { interpretation: languages, interpretation_note: LANGUAGES_START }),
+          ...(cover && { picture: cover.source }),
           visibility: PUBLIC,
           emails: REMINDERS,
           going_live: GO_LIVE,
@@ -220,7 +229,8 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
             (s: any) => s.kind === "live" && s.status === "scheduled" && s.title === title && Date.parse(s.scheduled_at) === Date.parse(at),
           );
           if (same) return { done: true, already_scheduled: true, broadcast: showSchedule(same) };
-          const made = await api.send("POST", "/me/scheduled-live", { title, description, scheduled_at: at, interpretation: languages });
+          const thumbnail_id = cover && (await savePicture(api, cover));
+          const made = await api.send("POST", "/me/scheduled-live", { title, description, scheduled_at: at, interpretation: languages, thumbnail_id });
           return { done: true, broadcast: showSchedule(made), going_live: GO_LIVE };
         }, left);
       }),
@@ -614,17 +624,18 @@ export function addLiveTools(server: Register, live: () => LiveApi, twoStep: Two
       }),
   );
 
+  const questions = extras.has("questions") || extras.has("moderation");
   server.registerTool(
     "get_chat_review",
     {
-      title: extras.has("questions") ? "Read chat questions or held messages" : "Read held chat messages",
+      title: questions ? "Read chat questions or held messages" : "Read held chat messages",
       description:
-        (extras.has("questions")
+        (questions
           ? "For one of the person's broadcasts: the questions viewers asked, or the messages held back for review."
           : "For one of the person's broadcasts: the chat messages held back for review. Other chat messages can't be read from here.") +
-        " Read only: answering and approving are done in Reedapt." +
+        (extras.has("moderation") ? " To act on one, use moderate_message or manage_questions." : " Read only: answering and approving are done in Reedapt.") +
         WRITTEN_BY_OTHERS,
-      inputSchema: { broadcast_id: broadcastId, show: extras.has("questions") ? z.enum(["questions", "held"]).default("questions") : z.enum(["held"]).default("held") },
+      inputSchema: { broadcast_id: broadcastId, show: questions ? z.enum(["questions", "held"]).default("questions") : z.enum(["held"]).default("held") },
       annotations: READS,
     },
     ({ broadcast_id, show }) =>

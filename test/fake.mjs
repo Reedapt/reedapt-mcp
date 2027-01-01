@@ -43,7 +43,7 @@ export function fake(defaults) {
         const url = new URL(req.url, base);
         const path = url.pathname.replace(/^\/(live|v1)/, "");
         if (path === "/me/releases") seen.releases = (seen.releases ?? 0) + 1;
-        else seen.calls.push({ method: req.method, path, query: url.search, headers: req.headers, body: body ? JSON.parse(body) : undefined });
+        else seen.calls.push({ method: req.method, path, query: url.search, headers: req.headers, body: body && req.headers["content-type"]?.startsWith("application/json") ? JSON.parse(body) : body || undefined });
         const route = `${req.method} ${path}`;
         const set = seen.answers[route];
         if (set === "hang") return;
