@@ -29,7 +29,7 @@ export function addStudioTools(server: Register, live: () => LiveApi, twoStep: T
   if (extras.has("trim")) addTrimTools(server, live, twoStep);
   if (extras.has("end-screens")) addEndScreenTools(server, live, twoStep);
   if (extras.has("restreaming")) addRestreamTools(server, live, twoStep);
-  if (extras.has("moderation")) addModerationTools(server, live, twoStep);
+  if (extras.has("moderation")) addModerationTools(server, live, twoStep, extras.has("questions"));
   if (extras.has("thumbnails")) addPictureTool(server, live, twoStep, extras.has("schedule-picture"));
 }
 
@@ -394,7 +394,7 @@ async function held(api: LiveApi, broadcastIdent: string, message: string): Prom
   return one;
 }
 
-function addModerationTools(server: Register, live: () => LiveApi, twoStep: TwoStep): void {
+function addModerationTools(server: Register, live: () => LiveApi, twoStep: TwoStep, questions: boolean): void {
   server.registerTool(
     "moderate_message",
     {
@@ -472,7 +472,7 @@ function addModerationTools(server: Register, live: () => LiveApi, twoStep: TwoS
       }),
   );
 
-  server.registerTool(
+  if (questions) server.registerTool(
     "manage_questions",
     {
       title: "Run viewers' questions",
