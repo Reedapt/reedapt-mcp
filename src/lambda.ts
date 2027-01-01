@@ -27,7 +27,7 @@ const handle = makeHandler({
   broadcastDubbing: process.env.CONNECTOR_BROADCAST_DUBBING === "true",
   // Such as "highlights,questions,traffic", as each is released to everyone.
   liveExtras: (process.env.CONNECTOR_LIVE_EXTRAS || "").split(",").filter(isLiveExtra),
-  // Such as "subtitles,requests,broadcast-upload".
+  // Such as "subtitles,requests,broadcast-upload,line-editing".
   dubExtras: (process.env.CONNECTOR_DUB_EXTRAS || "").split(",").filter(isDubExtra),
   mediaOrigin: process.env.CONNECTOR_MEDIA_ORIGIN || undefined,
   driveLinks: process.env.CONNECTOR_DRIVE_LINKS === "true",

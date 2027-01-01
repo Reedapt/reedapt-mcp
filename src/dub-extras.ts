@@ -2,10 +2,10 @@
 // Each is off unless the server is set to offer it.
 import type Reedapt from "reedapt";
 import { z } from "zod";
-import { ASK_FIRST, type Register, type TwoStep, WRITTEN_BY_OTHERS, changes, confirmArg, fromPeople } from "./confirm.js";
+import { type Register, type TwoStep, WRITTEN_BY_OTHERS, changes, confirmArg, fromPeople } from "./confirm.js";
 import { run } from "./tools.js";
 
-export const DUB_EXTRAS = ["subtitles", "requests", "broadcast-upload"] as const;
+export const DUB_EXTRAS = ["subtitles", "requests", "broadcast-upload", "line-editing"] as const;
 export type DubExtra = (typeof DUB_EXTRAS)[number];
 export const isDubExtra = (name: string): name is DubExtra => (DUB_EXTRAS as readonly string[]).includes(name);
 

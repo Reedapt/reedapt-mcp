@@ -2,7 +2,7 @@
 // sending to other platforms, and running the chat. Each is off unless the server is set to offer it.
 import { z } from "zod";
 import { ASK_FIRST, type Register, type TwoStep, WRITTEN_BY_OTHERS, changes, confirmArg, fromPeople } from "./confirm.js";
-import { type LiveExtra, PUBLIC, broadcastId, ownBroadcast, showBroadcast } from "./live.js";
+import { type LiveExtra, PUBLIC, broadcastId, ownBroadcast, showBroadcast, showSchedule } from "./live.js";
 import { LiveApi, id, pick } from "./live-api.js";
 import { pictureArgs, pictureFrom, savePicture } from "./picture.js";
 import { READS, run } from "./tools.js";
@@ -30,26 +30,53 @@ export function addStudioTools(server: Register, live: () => LiveApi, twoStep: T
   if (extras.has("end-screens")) addEndScreenTools(server, live, twoStep);
   if (extras.has("restreaming")) addRestreamTools(server, live, twoStep);
   if (extras.has("moderation")) addModerationTools(server, live, twoStep);
-  if (extras.has("thumbnails")) addPictureTool(server, live, twoStep);
+  if (extras.has("thumbnails")) addPictureTool(server, live, twoStep, extras.has("schedule-picture"));
 }
 
-function addPictureTool(server: Register, live: () => LiveApi, twoStep: TwoStep): void {
+function addPictureTool(server: Register, live: () => LiveApi, twoStep: TwoStep, schedules: boolean): void {
   server.registerTool(
     "set_broadcast_picture",
     {
       title: "Set a broadcast's picture",
       description:
-        "Sets the picture viewers see for a past broadcast before they press play. For a new scheduled broadcast, send the picture to schedule_broadcast. A scheduled broadcast's picture can't be changed from here. A publicly listed broadcast takes two steps: the first call changes nothing and returns what would happen and a `confirm` code. Ask the person, and call again with that code only if they say yes.",
-      inputSchema: { broadcast_id: broadcastId, ...pictureArgs, confirm: confirmArg },
+        "Sets the picture viewers see for a past broadcast before they press play. For a new scheduled broadcast, send the picture to schedule_broadcast. " +
+        (schedules
+          ? "For one already scheduled, give schedule_id instead of broadcast_id; it is public, so it takes two steps. "
+          : "A scheduled broadcast's picture can't be changed from here. ") +
+        "A publicly listed broadcast takes two steps: the first call changes nothing and returns what would happen and a `confirm` code. Ask the person, and call again with that code only if they say yes.",
+      inputSchema: {
+        broadcast_id: schedules ? broadcastId.optional() : broadcastId,
+        ...(schedules && { schedule_id: id("The scheduled broadcast's id, from list_scheduled_broadcasts.").optional() }),
+        ...pictureArgs,
+        confirm: confirmArg,
+      },
       annotations: changes(true, true),
       _meta: { "openai/fileParams": ["picture"] },
     },
-    ({ broadcast_id, picture, picture_url, confirm }) =>
+    (args) =>
       run(async () => {
+        const { broadcast_id, picture, picture_url, confirm } = args;
+        const schedule_id = (args as { schedule_id?: string }).schedule_id;
         const api = live();
         const cover = pictureFrom(picture, picture_url);
         if (!cover) throw new Error("Send the picture: picture or picture_url.");
-        const broadcast = await ownBroadcast(api, broadcast_id);
+        if (Boolean(broadcast_id) === Boolean(schedule_id)) throw new Error("Say which one: broadcast_id or schedule_id.");
+        if (schedule_id) {
+          const { schedule } = await api.get(`/me/scheduled-content/${schedule_id}`);
+          const would = {
+            action: "Change this scheduled broadcast's picture",
+            broadcast: schedule.title,
+            schedule_id,
+            picture: cover.source,
+            ...(schedule.series_id && { repeats: "It changes for every date that hasn't started." }),
+            visibility: PUBLIC,
+          };
+          return twoStep("set_broadcast_picture", would, confirm, async () => {
+            const thumbnail_id = await savePicture(api, cover);
+            return { done: true, broadcast: showSchedule(await api.send("PATCH", `/me/scheduled-content/${schedule_id}`, { thumbnail_id })) };
+          });
+        }
+        const broadcast = await ownBroadcast(api, broadcast_id!);
         const save = async () => {
           const thumbnail_id = await savePicture(api, cover);
           return { done: true, broadcast: showBroadcast(await api.send("PATCH", `/sessions/${broadcast_id}`, { thumbnail_id })) };

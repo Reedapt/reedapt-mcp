@@ -17,7 +17,7 @@ const BROADCAST = [
 const CLIP = ["id", "title", "start_ms", "end_ms", "session_id", "session_title", "created_at"] as const;
 
 /** Parts of the tools for Live features that aren't out for everyone. */
-export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live", "camera", "air-dub", "collaborators", "trim", "end-screens", "restreaming", "moderation", "thumbnails"] as const;
+export const LIVE_EXTRAS = ["highlights", "questions", "traffic", "profile", "posts", "go-live", "camera", "air-dub", "collaborators", "trim", "end-screens", "restreaming", "moderation", "thumbnails", "next-broadcast", "redirect", "recaps", "markers", "reminder-line", "alert-message", "notifications", "videos", "publish-dubs", "comments", "schedule-picture", "repeats"] as const;
 export type LiveExtra = (typeof LIVE_EXTRAS)[number];
 /** These show only to people their release reaches, so the team can try them while the connector is open to everyone. */
 export const EXTRA_RELEASES: Partial<Record<LiveExtra, string>> = {
@@ -29,6 +29,15 @@ export const EXTRA_RELEASES: Partial<Record<LiveExtra, string>> = {
   trim: "replay-trim",
   "end-screens": "end-screens",
   restreaming: "restreaming",
+  "next-broadcast": "next-broadcast",
+  redirect: "live-redirect",
+  recaps: "sermon-recaps",
+  markers: "replay-highlights",
+  "reminder-line": "reminder-emails",
+  "alert-message": "live-alerts",
+  videos: "video-upload",
+  "publish-dubs": "connector-go-live",
+  repeats: "connector-go-live",
 };
 export const isLiveExtra = (name: string): name is LiveExtra => (LIVE_EXTRAS as readonly string[]).includes(name);
 

@@ -114,7 +114,17 @@ async function videoOf(reedapt: Reedapt, dubId: string) {
   return { dub, file };
 }
 
-export function addAirDubTool(server: Register, reedapt: () => Reedapt, live: () => LiveApi, twoStep: TwoStep): void {
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
+const repeatWeekly = z
+  .object({
+    every_weeks: z.number().int().min(1).max(52).default(1),
+    days: z.array(z.enum(WEEKDAYS)).min(1).max(7).optional().describe("Left out, the day of starts_at. The first date must be one of them."),
+    timezone: z.string().trim().min(1).max(64).describe("The person's time zone, such as Africa/Lagos, so the hour stays the same all year."),
+    until: when.optional().describe("No airing after this."),
+  })
+  .describe("Airs it again every week or few weeks. Needs starts_at.");
+
+export function addAirDubTool(server: Register, reedapt: () => Reedapt, live: () => LiveApi, twoStep: TwoStep, repeats = false): void {
   server.registerTool(
     "air_dub",
     {
@@ -127,13 +137,24 @@ export function addAirDubTool(server: Register, reedapt: () => Reedapt, live: ()
         title,
         description: description.optional(),
         starts_at: when.optional(),
+        ...(repeats && { repeat_weekly: repeatWeekly.optional() }),
         interpret_into: into.optional().describe("More languages to interpret it into live while it airs, as many as the plan allows (get_live_plan). Leave out for none."),
         confirm: confirmArg,
       },
       annotations: changes(false, false),
     },
-    ({ dub_id, title, description = "", starts_at, interpret_into, confirm }) =>
+    (args) =>
       run(async () => {
+        const { dub_id, title, description = "", starts_at, interpret_into, confirm } = args;
+        const repeat = (args as { repeat_weekly?: z.infer<typeof repeatWeekly> }).repeat_weekly;
+        if (repeat && starts_at === undefined) throw new Error("To repeat it, give starts_at: the first date and time.");
+        const recurrence = repeat && {
+          frequency: "weekly",
+          interval: repeat.every_weeks,
+          weekdays: repeat.days,
+          timezone: repeat.timezone,
+          ends_at: repeat.until && new Date(repeat.until).toISOString(),
+        };
         const api = live();
         const at = starts_at === undefined ? undefined : future(starts_at);
         const { dub, file } = await videoOf(reedapt(), dub_id);
@@ -150,6 +171,9 @@ export function addAirDubTool(server: Register, reedapt: () => Reedapt, live: ()
           language: dub.target_language,
           starts: starts_at === undefined ? "As soon as the file has been checked" : spelled(starts_at),
           ...(at && { starts_at, starts_at_utc: at }),
+          ...(repeat && {
+            repeats: { ...repeat, stopping: "cancel_scheduled_broadcast calls off one date. Stopping all of them is done in Reedapt." },
+          }),
           ...(languages?.to.length && { interpretation: languages }),
           visibility: PUBLIC,
           emails: REMINDERS,
@@ -166,6 +190,7 @@ export function addAirDubTool(server: Register, reedapt: () => Reedapt, live: ()
           const made = await api.send("POST", "/me/scheduled-video", {
             title, description, interpretation: languages, source_url: file.url, file_name: file.filename,
             ...(at ? { scheduled_at: at } : { when_ready: true }),
+            ...(recurrence && { recurrence }),
           });
           return {
             done: true,

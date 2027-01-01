@@ -41,6 +41,8 @@
     "!dist/live-studio.js",
     "!dist/broadcast-upload.js",
     "!dist/dub-extras.js",
+    "!dist/dub-lines.js",
+    "!dist/live-more.js",
     "!dist/picture.js",
     "!dist/broadcast-dubbing.js",
     "!dist/progress.js",

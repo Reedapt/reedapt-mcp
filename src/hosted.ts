@@ -9,11 +9,13 @@ import { z } from "zod";
 import { addBroadcastDubTool } from "./broadcast-dubbing.js";
 import { type Register, type TwoStep, confirmArg, twoStepFor } from "./confirm.js";
 import { addDubEditingTools } from "./dub-editing.js";
+import { addDubLineTools } from "./dub-lines.js";
 import { type DubExtra, addRequestTools, ownSubtitles, subtitleArgs } from "./dub-extras.js";
 import { addBroadcastUploadTools } from "./broadcast-upload.js";
 import { addCameraTools } from "./camera.js";
 import { LiveApi } from "./live-api.js";
 import { addStudioTools } from "./live-studio.js";
+import { addMoreLiveTools, addPublishDubTools, addPublishVideoTool } from "./live-more.js";
 import { attachedFile } from "./picture.js";
 import { addAirDubTool, addGoLiveTools } from "./go-live.js";
 import { type LiveExtra, EXTRA_RELEASES, addLiveTools } from "./live.js";
@@ -286,6 +288,7 @@ export function makeHandler(config: HostedConfig): Handler {
   const dubExtras = new Set(config.dubExtras ?? []);
   const subtitles = dubExtras.has("subtitles");
   const requests = Boolean(config.dubEditing) && dubExtras.has("requests");
+  const lineEditing = Boolean(config.dubEditing) && dubExtras.has("line-editing");
   // The box, dubbing's upload and Live's schedule all have to be there.
   const broadcastUpload = uploads && config.liveUrl && offersGoLive && dubExtras.has("broadcast-upload") ? uploads : undefined;
   const needs = new Map<string, Scope[]>();
@@ -300,10 +303,13 @@ export function makeHandler(config: HostedConfig): Handler {
         addDubLibraryTools(server, never, unasked);
       }
       if (requests) addRequestTools(server, never, unasked);
+      if (lineEditing) addDubLineTools(server, never, unasked);
     }),
     live: config.liveUrl ? namesOf((server) => {
       addLiveTools(server, never, unasked, extras);
       addStudioTools(server, never, unasked, extras);
+      addMoreLiveTools(server, never, unasked, extras);
+      if (offersGoLive && extras.has("videos")) addPublishVideoTool(server, never, unasked);
       if (offersGoLive) addGoLiveTools(server, never, unasked);
       if (offersGoLive && extras.has("camera")) addCameraTools(server as McpServer, never);
     }) : [],
@@ -320,6 +326,10 @@ export function makeHandler(config: HostedConfig): Handler {
 
   if (offersGoLive && extras.has("air-dub") && config.liveUrl) {
     for (const name of namesOf((server) => addAirDubTool(server, never, never, unasked))) needs.set(name, ["dubbing", "live"]);
+  }
+
+  if (offersGoLive && extras.has("publish-dubs") && config.liveUrl) {
+    for (const name of namesOf((server) => addPublishDubTools(server, never, never, unasked))) needs.set(name, ["dubbing", "live"]);
   }
 
   if (broadcastUpload) {
@@ -493,16 +503,20 @@ export function makeHandler(config: HostedConfig): Handler {
         addDubLibraryTools(server, () => client, twoStep);
       }
       if (requests) addRequestTools(server, () => client, twoStep);
+      if (lineEditing) addDubLineTools(server, () => client, twoStep);
     }
     if (api) {
       addLiveTools(server, () => api, twoStep, theirs);
       addStudioTools(server, () => api, twoStep, theirs);
+      addMoreLiveTools(server, () => api, twoStep, theirs);
       if (goLive) {
         // Where the app shows cards, the person can go live from one.
         const camera = theirs.has("camera") && cards;
         if (camera) addCameraTools(server, () => api);
         addGoLiveTools(server, () => api, twoStep, camera);
-        if (theirs.has("air-dub") && scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep);
+        if (theirs.has("videos")) addPublishVideoTool(server, () => api, twoStep);
+        if (theirs.has("publish-dubs") && scopes.includes("dubbing")) addPublishDubTools(server, () => client, () => api, twoStep);
+        if (theirs.has("air-dub") && scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep, theirs.has("repeats"));
         if (broadcastUpload && cards && scopes.includes("dubbing")) addBroadcastUploadTools(server, () => client, () => api, twoStep, twoStepFor(user), broadcastUpload);
       }
       if (broadcastDubbing && scopes.includes("dubbing")) {
