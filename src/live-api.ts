@@ -36,6 +36,32 @@ const REFUSALS: Record<string, string> = {
   invalid_profile: "Reedapt Live couldn't take that profile. Check the name, the description and the links.",
   invalid_cursor: "That cursor isn't valid. Call again without one.",
   invalid_request: "Reedapt couldn't read that. Check the values, then try again.",
+  // Replay trims.
+  edit_in_progress: "An earlier trim of this video is still being made. Try again when it's done.",
+  edit_limit: "This video has been edited as often as it can be today. Try again tomorrow.",
+  invalid_ranges: "Those parts can't be kept. Each needs to be at least a second, inside the video, without overlapping.",
+  too_long: "Videos over 6 hours can't be edited.",
+  live_now: "That broadcast is still on air.",
+  not_ready: "That video isn't ready to be edited yet.",
+  private: "A private video can't be edited.",
+  taken_down: "That video was taken down, so it can't be changed.",
+  // Videos, reminders, redirects and repeats.
+  not_prepared: "That file isn't ready to publish yet.",
+  content_in_use: "That file is already published, or is set to air.",
+  video_storage_full: "This account's space for videos is full.",
+  invalid_language: "Give the language spoken in the video, such as en.",
+  redirect_unavailable: "This broadcast can't send viewers on.",
+  target_unavailable: "That broadcast can't be chosen right now.",
+  invalid_reminder_line: "Keep the line short and plain, with no links.",
+  reminder_already_sent: "The reminder has already gone out.",
+  invalid_recurrence: "Give a time zone such as Africa/Lagos, and a number of weeks from 1 to 52.",
+  invalid_recurrence_timezone: "That time zone isn't known. Use one such as Africa/Lagos.",
+  invalid_recurrence_weekdays: "Give each day once.",
+  scheduled_at_not_in_recurrence: "The first date must fall on one of the chosen days, in that time zone.",
+  invalid_recurrence_end: "The end must leave time for at least one repeat.",
+  // Collaborators.
+  too_many: "A broadcast can have up to 4 collaborators.",
+  self: "The person is already on their own broadcast: leave them out.",
 };
 
 export const NOT_RELEASED = REFUSALS.not_released;
@@ -55,6 +81,12 @@ export class LiveApi {
 
   get<T = any>(path: string, query?: Query): Promise<T> {
     return this.send<T>("GET", path, undefined, query);
+  }
+
+  upload<T = any>(path: string, bytes: Uint8Array, type: "image/png" | "image/jpeg"): Promise<T> {
+    const form = new FormData();
+    form.set("file", new Blob([new Uint8Array(bytes)], { type }), type === "image/png" ? "picture.png" : "picture.jpg");
+    return this.send<T>("POST", path, form);
   }
 
   send<T = any>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
@@ -79,9 +111,10 @@ export class LiveApi {
         headers: {
           authorization: `Bearer ${this.token}`,
           "user-agent": this.userAgent,
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          // fetch sets a form's own content type.
+          ...(body === undefined || body instanceof FormData ? {} : { "content-type": "application/json" }),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
         // A redirect would carry the key somewhere else.
         redirect: "error",
         signal: AbortSignal.any([AbortSignal.timeout(TIMEOUT), this.late]),

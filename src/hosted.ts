@@ -9,10 +9,16 @@ import { z } from "zod";
 import { addBroadcastDubTool } from "./broadcast-dubbing.js";
 import { type Register, type TwoStep, confirmArg, twoStepFor } from "./confirm.js";
 import { addDubEditingTools } from "./dub-editing.js";
+import { addDubLineTools } from "./dub-lines.js";
+import { type DubExtra, addRequestTools, ownSubtitles, subtitleArgs } from "./dub-extras.js";
+import { addBroadcastUploadTools } from "./broadcast-upload.js";
 import { addCameraTools } from "./camera.js";
 import { LiveApi } from "./live-api.js";
+import { addStudioTools } from "./live-studio.js";
+import { addMoreLiveTools, addPublishDubTools, addPublishVideoTool } from "./live-more.js";
+import { attachedFile } from "./picture.js";
 import { addAirDubTool, addGoLiveTools } from "./go-live.js";
-import { type LiveExtra, EXTRA_RELEASES, addLiveTools } from "./live.js";
+import { type LiveExtra, addLiveTools, releasesFor } from "./live.js";
 import { addDubLibraryTools } from "./dub-library.js";
 import { instructionsFor, addSharedTools, dubOptions, makeServer, run, wordsOf } from "./tools.js";
 import { FOLLOW, addProgressTool } from "./progress.js";
@@ -31,6 +37,10 @@ export interface HostedConfig {
   liveUrl?: string;
   /** Offers the tools that change a finished dub. */
   dubEditing?: boolean;
+  /** Dubbing features not switched on everywhere yet; their tools and fields are left out unless named here. */
+  dubExtras?: readonly DubExtra[];
+  /** Whose connections get them: account ids, or "all". Left out, nobody's. */
+  dubExtraUsers?: readonly string[];
   /** Offers dubbing a finished Live broadcast, to connections with both permissions. */
   broadcastDubbing?: boolean;
   /** Live features not everyone has yet; their tools are left out unless named here. */
@@ -98,13 +108,6 @@ const EXTENSIONS: Record<string, string> = {
   "audio/x-wav": "wav",
 };
 
-const attachedFile = z.object({
-  download_url: z.string(),
-  file_id: z.string(),
-  mime_type: z.string().optional(),
-  file_name: z.string().optional(),
-});
-
 function fileName(file: z.infer<typeof attachedFile>): string | undefined {
   if (file.file_name && /\.[a-z0-9]{2,4}$/i.test(file.file_name)) return file.file_name;
   const extension = EXTENSIONS[file.mime_type ?? ""];
@@ -135,7 +138,7 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 type Scope = "dubbing" | "live";
 
-function addDubTool(server: McpServer, reedapt: () => Reedapt, twoStep: TwoStep, downloadWait: number, startBy: number, drive = false): void {
+function addDubTool(server: McpServer, reedapt: () => Reedapt, twoStep: TwoStep, downloadWait: number, startBy: number, drive = false, subtitles = false): void {
   server.registerTool(
     "dub_media",
     {
@@ -156,6 +159,7 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, twoStep: TwoStep,
           .describe("A file the person already attached to the chat, which only some apps can pass. Never make up its fields. If nothing is attached, or you can't pass it, call upload_from_device if you have it; otherwise ask for a direct link or an upload at https://dub.reedapt.com/upload."),
         upload_id: z.string().optional().describe("From an earlier call that was still fetching the file."),
         ...dubOptions,
+        ...(subtitles && subtitleArgs),
         has_permission: z
           .boolean()
           .describe("True only when the person has said they own this recording, or may dub it and the voices in it. Ask them if they haven't said."),
@@ -164,7 +168,7 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, twoStep: TwoStep,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
       _meta: { "openai/fileParams": ["file"] },
     },
-    ({ media_url, filename, file, upload_id, has_permission, confirm, ...params }) =>
+    ({ media_url, filename, file, upload_id, has_permission, confirm, subtitles: own, subtitles_are, ...params }) =>
       run(async () => {
         if (!has_permission) {
           throw new Error("Ask the person to confirm they own this recording, or have permission to dub it and the voices in it.");
@@ -175,6 +179,9 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, twoStep: TwoStep,
         const url = media_url ?? file?.download_url;
         if (url && !/^https:\/\//i.test(url)) throw new Error("The link must start with https://.");
         const languages = [...new Set(params.target_languages)].sort();
+        // Checked before anything is fetched.
+        const srt = ownSubtitles(own, subtitles_are, languages);
+        const asked = { ...params, ...srt };
         const would = (source: string) => ({ action: "Start these dubs", source, languages, cost: "One minute of the plan per minute of video, for each language" });
         // A file's link is signed again on every call; its id stays.
         const source = upload_id ?? media_url ?? file!.file_id;
@@ -211,9 +218,9 @@ function addDubTool(server: McpServer, reedapt: () => Reedapt, twoStep: TwoStep,
         }
         if (Date.now() > startBy) return notStarted;
         // The same call sent twice starts one dub.
-        const key = createHash("sha256").update(JSON.stringify([id, params])).digest("hex");
+        const key = createHash("sha256").update(JSON.stringify([id, asked])).digest("hex");
         try {
-          const made = await reedapt().dubs.create({ ...params, upload_id: id }, { idempotencyKey: `connector:${key}` });
+          const made = await reedapt().dubs.create({ ...asked, upload_id: id }, { idempotencyKey: `connector:${key}` });
           return { ...made, next: FOLLOW };
         } catch (err) {
           if (err instanceof APIError && err.status < 500) {
@@ -263,7 +270,7 @@ export function makeHandler(config: HostedConfig): Handler {
   const metadataPath = "/.well-known/oauth-protected-resource";
   const metadataUrl = `${resource.origin}${metadataPath}${resource.pathname}`;
   // Which connections worked in the last minute and what each may do, by the token's hash.
-  const working = new Map<string, { until: number; scopes: Scope[] }>();
+  const working = new Map<string, { until: number; scopes: Scope[]; user: string }>();
   // The extras that reach the person behind each connection, kept as long.
   const reaching = new Map<string, { until: number; extras: Set<LiveExtra> }>();
   // And which were refused. A renewed connection has a new token, so this can't hold it back.
@@ -280,6 +287,13 @@ export function makeHandler(config: HostedConfig): Handler {
   const never = () => undefined as never;
   const unasked: TwoStep = async () => undefined;
   const offersGoLive = extras.has("go-live");
+  const dubExtras = new Set(config.dubExtras ?? []);
+  const dubExtraUsers = new Set(config.dubExtraUsers ?? []);
+  const subtitles = dubExtras.has("subtitles");
+  const requests = Boolean(config.dubEditing) && dubExtras.has("requests");
+  const lineEditing = Boolean(config.dubEditing) && dubExtras.has("line-editing");
+  // The box, dubbing's upload and Live's schedule all have to be there.
+  const broadcastUpload = uploads && config.liveUrl && offersGoLive && dubExtras.has("broadcast-upload") ? uploads : undefined;
   const needs = new Map<string, Scope[]>();
   const tools: Record<Scope, string[]> = {
     dubbing: namesOf((server) => {
@@ -291,9 +305,14 @@ export function makeHandler(config: HostedConfig): Handler {
         addDubEditingTools(server, never, unasked);
         addDubLibraryTools(server, never, unasked);
       }
+      if (requests) addRequestTools(server, never, unasked);
+      if (lineEditing) addDubLineTools(server, never, unasked);
     }),
     live: config.liveUrl ? namesOf((server) => {
       addLiveTools(server, never, unasked, extras);
+      addStudioTools(server, never, unasked, extras);
+      addMoreLiveTools(server, never, unasked, extras);
+      if (offersGoLive && extras.has("videos")) addPublishVideoTool(server, never, unasked);
       if (offersGoLive) addGoLiveTools(server, never, unasked);
       if (offersGoLive && extras.has("camera")) addCameraTools(server as McpServer, never);
     }) : [],
@@ -310,6 +329,14 @@ export function makeHandler(config: HostedConfig): Handler {
 
   if (offersGoLive && extras.has("air-dub") && config.liveUrl) {
     for (const name of namesOf((server) => addAirDubTool(server, never, never, unasked))) needs.set(name, ["dubbing", "live"]);
+  }
+
+  if (offersGoLive && extras.has("publish-dubs") && config.liveUrl) {
+    for (const name of namesOf((server) => addPublishDubTools(server, never, never, unasked))) needs.set(name, ["dubbing", "live"]);
+  }
+
+  if (broadcastUpload) {
+    for (const name of namesOf((server) => addBroadcastUploadTools(server as McpServer, never, never, unasked, unasked, broadcastUpload))) needs.set(name, ["dubbing", "live"]);
   }
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -340,10 +367,10 @@ export function makeHandler(config: HostedConfig): Handler {
    * What the connection may do, or null if it has ended. Asked before the dubbing API sees the token: a pile
    * of bad tokens would get this server's address held off there.
    */
-  async function connected(token: string): Promise<Scope[] | null> {
+  async function connected(token: string): Promise<{ scopes: Scope[]; user: string } | null> {
     const hash = createHash("sha256").update(token).digest("hex");
     const known = working.get(hash);
-    if (known && known.until > Date.now()) return known.scopes;
+    if (known && known.until > Date.now()) return known;
     working.delete(hash);
     if ((refused.get(hash) ?? 0) > Date.now()) return null;
     refused.delete(hash);
@@ -356,24 +383,25 @@ export function makeHandler(config: HostedConfig): Handler {
       return null;
     }
     if (!res.ok) throw new Error(`connection check answered ${res.status}`);
-    const { scopes: named } = ((await res.json()) ?? {}) as { scopes?: unknown };
+    const { scopes: named, user_id } = ((await res.json()) ?? {}) as { scopes?: unknown; user_id?: unknown };
     // An Auth that doesn't say yet only ever gave dubbing.
     const scopes = Array.isArray(named)
       ? (["dubbing", "live"] as const).filter((scope) => named.includes(scope))
       : (["dubbing"] as Scope[]);
-    remember(working, hash, { until: Date.now() + CONNECTION_TTL, scopes });
-    return scopes;
+    const found = { scopes, user: typeof user_id === "string" || typeof user_id === "number" ? `user:${user_id}` : token };
+    remember(working, hash, { until: Date.now() + CONNECTION_TTL, ...found });
+    return found;
   }
 
   /** The extras switched on here that this person has. Unsure means without the ones still being released. */
   async function extrasFor(token: string, api: LiveApi): Promise<Set<LiveExtra>> {
-    const gated = [...extras].filter((extra) => EXTRA_RELEASES[extra]);
+    const gated = [...extras].filter((extra) => releasesFor(extra).length);
     if (!gated.length) return extras;
     const hash = createHash("sha256").update(token).digest("hex");
     const known = reaching.get(hash);
     if (known && known.until > Date.now()) return known.extras;
     const out = await api.get<{ releases?: string[] }>("/me/releases").then((r) => r.releases ?? [], () => undefined);
-    const has = new Set([...extras].filter((extra) => !EXTRA_RELEASES[extra] || out?.includes(EXTRA_RELEASES[extra])));
+    const has = new Set([...extras].filter((extra) => releasesFor(extra).every((release) => out?.includes(release))));
     if (out) remember(reaching, hash, { until: Date.now() + CONNECTION_TTL, extras: has });
     return has;
   }
@@ -418,10 +446,12 @@ export function makeHandler(config: HostedConfig): Handler {
     if (!token) return signIn(false);
     // Only a connection's own live key: never a test key, or anything else sent by mistake.
     if (!/^rk_live_[A-Za-z0-9_-]{16,100}$/.test(token)) return signIn(true);
-    let scopes: Scope[] | null;
+    let scopes: Scope[];
+    let user: string;
     try {
-      scopes = await connected(token);
-      if (!scopes) return signIn(true);
+      const found = await connected(token);
+      if (!found) return signIn(true);
+      ({ scopes, user } = found);
     } catch (err) {
       console.error("connection check failed:", err instanceof Error ? err.message : err);
       return json(503, { error: "unavailable", error_description: "Reedapt can't be reached right now. Try again in a minute." }, { "retry-after": "30" });
@@ -458,12 +488,14 @@ export function makeHandler(config: HostedConfig): Handler {
     const api = config.liveUrl && scopes.includes("live") ? new LiveApi(config.liveUrl, token, late.signal, `reedapt-connector/${VERSION}`) : undefined;
     const theirs = api ? await extrasFor(token, api) : new Set<LiveExtra>();
     const goLive = theirs.has("go-live");
-    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive, airDub: goLive && theirs.has("air-dub") && scopes.includes("dubbing") }));
+    const dubMore = dubExtraUsers.has("all") || dubExtraUsers.has(user.replace(/^user:/, ""));
+    const ownSubtitles = subtitles && dubMore;
+    const server = makeServer(instructionsFor({ drive: config.driveLinks, box: Boolean(uploads), cards, goLive, airDub: goLive && theirs.has("air-dub") && scopes.includes("dubbing"), subtitles: ownSubtitles, ownVideo: Boolean(broadcastUpload) && dubMore && goLive && cards && scopes.includes("dubbing") }));
     const twoStep = twoStepFor(token);
     if (scopes.includes("dubbing")) {
-      addDubTool(server, () => client, twoStep, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks);
+      addDubTool(server, () => client, twoStep, config.downloadWait ?? MAX_WAIT_SECONDS * 1000, answerBy - START_ROOM, config.driveLinks, ownSubtitles);
       addProgressTool(server, () => client, config.mediaOrigin);
-      if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin, cards);
+      if (uploads) addUploadTools(server, () => client, uploads, config.mediaOrigin, cards, ownSubtitles);
       addSharedTools(server, () => client, {
         maxWait: MAX_WAIT_SECONDS,
         testKeys: false,
@@ -475,15 +507,22 @@ export function makeHandler(config: HostedConfig): Handler {
         addDubEditingTools(server, () => client, twoStep);
         addDubLibraryTools(server, () => client, twoStep);
       }
+      if (requests && dubMore) addRequestTools(server, () => client, twoStep);
+      if (lineEditing && dubMore) addDubLineTools(server, () => client, twoStep);
     }
     if (api) {
       addLiveTools(server, () => api, twoStep, theirs);
+      addStudioTools(server, () => api, twoStep, theirs);
+      addMoreLiveTools(server, () => api, twoStep, theirs);
       if (goLive) {
         // Where the app shows cards, the person can go live from one.
         const camera = theirs.has("camera") && cards;
         if (camera) addCameraTools(server, () => api);
         addGoLiveTools(server, () => api, twoStep, camera);
-        if (theirs.has("air-dub") && scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep);
+        if (theirs.has("videos")) addPublishVideoTool(server, () => api, twoStep);
+        if (theirs.has("publish-dubs") && scopes.includes("dubbing")) addPublishDubTools(server, () => client, () => api, twoStep);
+        if (theirs.has("air-dub") && scopes.includes("dubbing")) addAirDubTool(server, () => client, () => api, twoStep, theirs.has("repeats"));
+        if (broadcastUpload && dubMore && cards && scopes.includes("dubbing")) addBroadcastUploadTools(server, () => client, () => api, twoStep, twoStepFor(user), broadcastUpload);
       }
       if (broadcastDubbing && scopes.includes("dubbing")) {
         addBroadcastDubTool(server, () => client, () => api, twoStep, {
